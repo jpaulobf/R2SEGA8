@@ -22,6 +22,49 @@ namespace
         for (unsigned i = 0; i < 8; ++i)
             state[payload + i] = static_cast<std::uint8_t>(checksum >> (8 * i));
     }
+    void lightPhaserReplay(const std::filesystem::path &path, bool pal)
+    {
+        using namespace R2SEGA8;
+        auto source = std::make_unique<Core::MasterSystem>(Tests::loadCartridge(path), pal);
+        auto target = std::make_unique<Core::MasterSystem>(Tests::loadCartridge(path), pal);
+        source->setLightPhaser(true, 2, 0, false);
+        source->output(0xbf, 4);
+        source->output(0xbf, 0x80);
+        source->output(0xbf, 0x10);
+        source->output(0xbf, 0xc0);
+        source->output(0xbe, 0x3f);
+        const auto dark = source->saveState();
+        source->runCycles(2);
+        const auto lit = source->saveState();
+        target->loadState(lit);
+        target->setLightPhaser(true, 2, 0, true);
+        check(!(target->input(0xdc) & 0x10), "Trigger must follow live input");
+        check(!(target->input(0xdd) & 0x40), "Fresh board must resume active TH pulse");
+        const auto latch = source->input(0x7f);
+        // Último pixel iluminado em x=7, seguido de 64 dots, total de 48 T-states.
+        for (unsigned cycle = 2; cycle <= 50; ++cycle)
+        {
+            const auto th = source->input(0xdd) & 0x40;
+            check(th == (cycle < 48 ? 0 : 0x40) && (target->input(0xdd) & 0x40) == th,
+                  "Restored TH must release on the original cycle");
+            check(target->input(0x7f) == latch && source->input(0x7f) == latch,
+                  "Restoring under the beam must not relatch H");
+            if (cycle == 31)
+            {
+                const auto tail = target->saveState();
+                target->runCycles(40);
+                target->loadState(tail);
+            }
+            source->runCycles(1);
+            target->runCycles(1);
+        }
+        source->loadState(lit);
+        check(!(source->input(0xdd) & 0x40), "Rewind must restore an expired pulse");
+        source->loadState(dark);
+        check((source->input(0xdd) & 0x40) && source->input(0x7f) == 0,
+              "Rewind to darkness must discard the future pulse and H latch");
+    }
+
     struct Fixture
     {
         std::filesystem::path path = std::filesystem::temp_directory_path() /
@@ -49,6 +92,7 @@ int main()
         Fixture fixture;
         for (bool pal : {false, true})
         {
+            lightPhaserReplay(fixture.path, pal);
             auto original = std::make_unique<Core::MasterSystem>(::R2SEGA8::Tests::loadCartridge(fixture.path), pal);
             auto restored = std::make_unique<Core::MasterSystem>(::R2SEGA8::Tests::loadCartridge(fixture.path), pal);
             check(original->supportsSaveState(), "Master System must support save states");
@@ -59,16 +103,23 @@ int main()
             original->output(0x7f, 0x91);
             original->runCycles(61321);
             const auto saved = original->saveState();
-            // Version 1 predates the IO control and horizontal latch bytes.
-            auto old = saved;
-            old[4] = 1;
-            old.erase(old.end() - 10, old.end());
-            auto oldChecksum = Common::fnv1a64(old);
-            for (unsigned i = 0; i < 8; ++i)
-                old.push_back(static_cast<std::uint8_t>(oldChecksum >> (8 * i)));
-            restored->loadState(old);
-            check(restored->input(0x7f) == 0 && (restored->input(0xdd) & 0xc0) == 0xc0,
-                  "Version 1 states must restore default IO and H counter latch");
+            const auto beforeLoad = restored->saveState();
+            for (unsigned version : {1u, 2u, 3u, 5u})
+            {
+                auto incompatible = saved;
+                incompatible[4] = static_cast<std::uint8_t>(version);
+                rewriteChecksum(incompatible);
+                bool refused = false;
+                try
+                {
+                    restored->loadState(incompatible);
+                }
+                catch (const std::runtime_error &)
+                {
+                    refused = true;
+                }
+                check(refused && restored->saveState() == beforeLoad, "Only SMS v4 should load");
+            }
             restored->loadState(saved);
             check(restored->saveState() == saved, "State must round-trip with cartridge RAM and mapper");
             check(restored->readMemory(0x8123) == 0xa5 && restored->readMemory(0xc100) == 0x77 && restored->readMemory(0x400) == 3,

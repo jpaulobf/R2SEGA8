@@ -130,6 +130,8 @@ namespace
             check(!input.isRewindPressed(), "Released L2 must not rewind");
             check(SDL_SetJoystickVirtualAxis(joystick, SDL_GAMEPAD_AXIS_LEFT_TRIGGER, 32767), SDL_GetError());
             SDL_UpdateJoysticks();
+            check(!input.isRewindPressed(), "Unassigned L2 must not rewind");
+            input.setPlayerJoystick(0, true);
             check(input.isRewindPressed(), "L2 must activate rewind");
             SDL_CloseJoystick(joystick);
             SDL_DetachVirtualJoystick(id);

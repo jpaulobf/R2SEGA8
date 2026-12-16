@@ -523,6 +523,104 @@ namespace
         }
     }
 
+    void lightPhaserSnapshot()
+    {
+        auto vdp = std::make_unique<SegaVDP>();
+        auto saved = std::make_unique<SegaVDP::Snapshot>();
+        reg(*vdp, 0, 4);
+        write(*vdp, 0x10, 3, {0x3f});
+        vdp->setLightPhaserPosition(0, 0);
+        vdp->runMasterTicks(2);
+        vdp->snapshot(*saved);
+        std::uint8_t first = 0, replay = 0;
+        check(vdp->takeLightPhaserLatch(first), "Expected pending sensor edge");
+        vdp->setLightPhaserPosition(-1, -1);
+        vdp->runMasterTicks(128);
+        vdp->restore(*saved);
+        check(vdp->takeLightPhaserLatch(replay) && first == replay && !vdp->takeLightPhaserLatch(replay),
+              "Snapshot must deliver a pending latch exactly once");
+        vdp->runMasterTicks(127);
+        check(vdp->lightPhaserLight(), "Moving aim must preserve the pulse in flight");
+        vdp->runMasterTicks(1);
+        check(!vdp->lightPhaserLight(), "Snapshot must not restore old aim");
+        saved->phaserPulse = 65;
+        bool rejected = false;
+        try
+        {
+            vdp->restore(*saved);
+        }
+        catch (const std::invalid_argument &)
+        {
+            rejected = true;
+        }
+        check(rejected && !vdp->lightPhaserLight(), "Invalid pulse length must be rejected");
+    }
+
+    void sms1DisplayResume()
+    {
+        constexpr unsigned ticks = SegaVDP::DotsPerLine * 2;
+        // SAT deslocada, sem sprites selecionáveis. Apenas uma fileira
+        // opaca no plano 3 do tile 5, no banco superior.
+        const auto setup = [](SegaVDP &vdp, unsigned y)
+        {
+            normalTables(vdp);
+            reg(vdp, 5, 0x7d);
+            reg(vdp, 0, 4);
+            reg(vdp, 1, 0x40);
+            write(vdp, 0x3e00, 1, {0xd0});
+            write(vdp, 0x3e84, 1, {static_cast<std::uint8_t>(y)});
+            write(vdp, 0x3e89, 1, {5});
+            write(vdp, 0x2000 + 5 * 32 + 3 * 4 + 3, 1, {0x01});
+            vdp.runMasterTicks(32 * ticks + 100);
+            reg(vdp, 1, 0);
+            vdp.runMasterTicks(24 * ticks - 104);
+        };
+        auto sms = std::make_unique<SegaVDP>();
+        setup(*sms, 40);
+        auto saved = std::make_unique<SegaVDP::Snapshot>();
+        sms->snapshot(*saved);
+        for (int pass = 0; pass < 2; ++pass)
+        {
+            auto pending = std::make_unique<SegaVDP::Snapshot>();
+            reg(*sms, 1, 0x40);
+            sms->runMasterTicks(ticks + 3);
+            check(!(sms->readStatus() & 0x60), "Resume must not set collision early or overflow");
+            sms->snapshot(*pending);
+            for (int replay = 0; replay < 2; ++replay)
+            {
+                sms->runMasterTicks(1);
+                check((sms->readStatus() & 0x60) == 0x20, "Resume collision missing");
+                sms->runMasterTicks(10 * ticks);
+                check(!(sms->readStatus() & 0x60), "Resume collision must be one-shot");
+                sms->restore(*pending);
+            }
+            sms->restore(*saved);
+        }
+        for (unsigned y : {24u, 32u, 39u, 40u, 48u, 56u})
+        {
+            auto vdp = std::make_unique<SegaVDP>();
+            setup(*vdp, y);
+            reg(*vdp, 1, 0x40);
+            vdp->runMasterTicks(2 * ticks);
+            const bool expected = y == 32 || y == 40 || y == 48;
+            check(bool(vdp->readStatus() & 0x20) == expected, "Wrong refresh interval or pattern row");
+        }
+        for (auto model : {SegaVDP::Model::MasterSystem, SegaVDP::Model::GameGear})
+        {
+            auto vdp = std::make_unique<SegaVDP>(model);
+            setup(*vdp, 40);
+            if (model == SegaVDP::Model::MasterSystem)
+                vdp->runMasterTicks(32); // Reativação depois de começar o desenho.
+            reg(*vdp, 1, 0x40);
+            vdp->runMasterTicks(2 * ticks);
+            check(!(vdp->readStatus() & 0x20), "Unexpected collision on late resume or Game Gear");
+        }
+        write(*sms, 0x3e89, 1, {6});
+        reg(*sms, 1, 0x40);
+        sms->runMasterTicks(2 * ticks);
+        check(!(sms->readStatus() & 0x20), "Transparent pattern must not trigger resume collision");
+    }
+
     void sms1TableMasks()
     {
         // R2 bit 0 controla o espelhamento das linhas 16–27 do mapa.
@@ -830,6 +928,8 @@ int main()
         fineScrollEdge();
         sprites();
         spriteStatusEdges();
+        sms1DisplayResume();
+        lightPhaserSnapshot();
         sms1TableMasks();
         spriteSelectionPipeline();
         spriteOverflowTiming();

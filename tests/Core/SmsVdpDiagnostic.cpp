@@ -5,6 +5,7 @@
 #include <filesystem>
 #include <iomanip>
 #include <iostream>
+#include <memory>
 #include <stdexcept>
 #include <string_view>
 
@@ -43,6 +44,8 @@ namespace
                     std::printf(" R1=$%02X SAT Y=$%02X/$%02X/$%02X +$84=$%02X +$89=$%02X\n",
                                 unsigned(vdp.registers[1]), unsigned(vdp.vram[sat]), unsigned(vdp.vram[sat + 1]),
                                 unsigned(vdp.vram[sat + 2]), unsigned(vdp.vram[sat + 0x84]), unsigned(vdp.vram[sat + 0x89]));
+                    if (vdp.registers[1] & 0x40)
+                        checkRefreshSweep(board.vdp(), sat);
                 }
                 if (!(status & 0x20) && (vdp.status & 0x20))
                 {
@@ -72,6 +75,36 @@ namespace
             Done
         };
         Stage stage_ = Stage::Waiting;
+
+        // Controles publicados por enik2 para esta ROM (docs/Building.md).
+        // Cada variante roda numa cópia, sem mudar o resultado da placa.
+        static void checkRefreshSweep(const R2SEGA8::Core::SegaVDP &source, unsigned sat)
+        {
+            using VDP = R2SEGA8::Core::SegaVDP;
+            auto saved = std::make_unique<VDP::Snapshot>();
+            auto probe = std::make_unique<VDP>();
+            for (unsigned offset : {0x84u, 0x89u})
+            {
+                source.snapshot(*saved);
+                unsigned hits = 0, differences = 0;
+                for (unsigned value = 0; value < 256; ++value)
+                {
+                    saved->chip.vram[sat + offset] = static_cast<std::uint8_t>(value);
+                    probe->restore(*saved);
+                    probe->readStatus();
+                    probe->runMasterTicks(2 * VDP::DotsPerLine);
+                    const bool hit = (probe->readStatus() & 0x20) != 0;
+                    const bool expected = offset == 0x84
+                                              ? value >= 0x6c && value <= 0xa1 && (value - 0x6c) % 8 < 6
+                                              : value != 0 && value != 0x0e && value != 0x3f;
+                    hits += hit;
+                    differences += hit != expected;
+                }
+                std::printf("SAT+$%02X: %u/256 COL, %u differences\n", offset, hits, differences);
+                if (differences)
+                    throw std::runtime_error("Display resume sweep differs from the reported SAT ranges.");
+            }
+        }
 
         static void printPosition(const R2SEGA8::Core::MasterSystem &board)
         {
