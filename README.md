@@ -35,7 +35,8 @@ is pending.
 For SG-1000, Master System and Game Gear, use **File > Save State** (**F5**)
 and **File > Load State** (**F6**). Select one of three per-ROM slots in
 **File > Save State Slot**. Master System states require the same NTSC/PAL
-console profile used when saving. Rewind is available for all three systems.
+console profile used when saving. Only version 4 Master System save states
+can be loaded. Rewind is available for all three systems.
 
 ## Display
 
