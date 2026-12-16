@@ -149,7 +149,7 @@ Para observar a sequência exata no emulador, use a ROM identificada acima.
 build/sms_vdp_diagnostic.exe build/sms-vdp-test-source/VDPTest.sms --trace-46
 ```
 
-No perfil NTSC, a tela é reativada na linha 168, dot 0, com `SAT+$84=$70`
+Na revisão 108680b, no perfil NTSC, a tela é reativada na linha 168, dot 0, com `SAT+$84=$70`
 e `SAT+$89=$41`. A leitura de limpeza devolve `$00` no dot 37 da mesma linha.
 A leitura final ocorre na linha 16 do quadro seguinte e devolve `$80`
 (VBlank com `COL` zerado). As posições do trace são registradas ao final do
@@ -160,13 +160,58 @@ Mode 4 às linhas fora da área ativa acionou `COL` na linha 243, dot 138. O
 diagnóstico externo registrou 55 aprovados. O teste de controle do núcleo
 também passou a sinalizar colisão entre sprites inteiramente fora da área
 ativa com a tela já ligada, em desacordo com as observações em hardware.
-O núcleo mantém a detecção atual e o CTest continua registrando a falha 46.
+Essa extensão foi descartada.
+
+### Reativação da tela no SMS1
+
+O caso 46 agora passa mantendo a colisão normal limitada aos pixels ativos.
+O trace mostra a tela desligada a partir da linha 112 e reativada no limite
+da linha 168. O modelo arma uma colisão única para o início da linha 169,
+após a leitura de limpeza. O resultado de `$BF` passa de `$80` para `$A0`.
+Resultado em Release sem GUI com a ROM configurada, **55/55 diagnósticos
+e 85/85 casos de CTest**, sem exclusões adicionais.
+
+A explicação é uma hipótese de trabalho. O refresh de oito linhas observado
+no GG sugere testar se um byte da SAT pode ser interpretado como Y durante
+o apagamento. Para a fase observada, o modelo usa o índice 4 no bloco
+`$80` da SAT. A fileira é `(3 - Y) & 7`. A linha candidata `Y + fileira`
+precisa cair no intervalo em que a tela ficou desligada. O número do tile
+vem do atributo desse índice e os quatro planos usam a máscara normal de R6.
+Uma fileira opaca representa a hipótese de dados repetidos no circuito de
+colisão. Isso não desenha sprites nem altera o overflow.
+
+Com Y igual a `$70`, a fileira é 3. Nessa fileira, os únicos padrões
+transparentes do banco da ROM são `$00`, `$0E` e `$3F`. Já o padrão
+`$41` tem pixels nas fileiras 2 a 7. As duas observações explicam as
+faixas publicadas por enik2. O comando `--trace-46` também varia cada byte
+em cópias independentes do VDP, antes do primeiro pixel após a reativação.
+Foram 42 resultados com COL em 256 valores de `+$84` e 253 em 256 de
+`+$89`, sem divergências. As faixas ajudaram a construir o modelo e
+servem como regressão. A validação independente em outros cenários segue aberta.
+
+A aproximação usa o conteúdo da SAT na retomada, sem reproduzir cada
+leitura durante o apagamento. Aplica-se ao Master System em Mode 4 com
+sprites 8×8 sem zoom, R5 bit 0 ativo e retorno no fim do HBlank ou dot 0
+de uma linha múltipla de oito. A fase, o índice e o instante exato do latch
+ainda precisam de medição no SMS1. O Game Gear mantém seu comportamento.
 
 Para isolar o mecanismo em hardware, o experimento é medir o bit `$20` de
 `$BF` após habilitar a tela, variando apenas um byte da SAT por execução e
 depois variando a fase da escrita em `R1`, com a revisão do VDP identificada.
 
-O estado do Master System agora é gravado na versão 2 para preservar a porta
-de controle e o valor capturado do HCounter. Estados de versão 1 continuam
-legíveis, com as linhas configuradas como entradas e o latch inicializado em
-zero; versões anteriores do emulador não leem os novos estados.
+### Estados do Master System e Light Phaser
+
+O Master System grava e aceita somente a versão 4. Estados anteriores são
+rejeitados antes de aplicar os componentes. Os formatos do SG-1000 e do
+Game Gear permanecem inalterados.
+
+O bloco de vídeo do SMS inclui o início do apagamento, a colisão pendente,
+a duração restante do pulso óptico (0 a 64 dots), o valor capturado pelo
+sensor e o sinal de captura pendente. A placa conserva a porta de controle
+e o HCounter já transferido. A mira e o gatilho vêm da entrada atual,
+inclusive após a troca de placa ao carregar um slot.
+
+Em `master_system_state_tests`, um fundo branco com mira em (2, 0) ilumina
+o sensor até x=7. TH volta ao nível alto no ciclo 48, inclusive ao restaurar
+durante o pulso. O teste compara $DD e $7F em NTSC e PAL. Em `sega_vdp_tests`,
+uma captura ainda pendente é entregue uma única vez após a restauração.
