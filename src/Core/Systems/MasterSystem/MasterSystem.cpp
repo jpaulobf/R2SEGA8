@@ -7,11 +7,13 @@
 
 namespace R2SEGA8::Core
 {
+    static constexpr std::uint32_t MasterSystemStateVersion = 4;
+
     std::vector<std::uint8_t> MasterSystem::saveState() const
     {
         std::vector<std::uint8_t> data;
         StateArchive ar(data);
-        std::uint32_t magic = 0x31534d53, version = 2;
+        std::uint32_t magic = 0x31534d53, version = MasterSystemStateVersion;
         bool pal = pal_, hasCartRam = !cartridge_.ram().empty();
         std::uint64_t hash = Common::fnv1a64(cartridge_.rom()), size = cartridge_.rom().size();
         auto cpuState = cpu().snapshot();
@@ -50,7 +52,7 @@ namespace R2SEGA8::Core
         bool pal = false, hasCartRam = false;
         std::uint64_t hash = 0, size = 0;
         ar(magic, version, pal, hash, size, hasCartRam);
-        if (magic != 0x31534d53 || (version != 1 && version != 2) || pal != pal_ ||
+        if (magic != 0x31534d53 || version != MasterSystemStateVersion || pal != pal_ ||
             hash != Common::fnv1a64(cartridge_.rom()) || size != cartridge_.rom().size())
             throw std::runtime_error("Save state is incompatible with this system, ROM or console profile.");
         auto cpuState = cpu().snapshot();
@@ -66,9 +68,8 @@ namespace R2SEGA8::Core
         video->stateArchive(ar);
         audio.stateArchive(ar);
         ar(ram, cartRam, banks, mapper, buttons, frame);
-        std::uint8_t ioControl = 0xff, horizontalLatch = 0;
-        if (version >= 2)
-            ar(ioControl, horizontalLatch);
+        std::uint8_t ioControl = 0, horizontalLatch = 0;
+        ar(ioControl, horizontalLatch);
         ar.finish();
         if ((mapper & 0x08) && !hasCartRam)
             throw std::runtime_error("Invalid save state cartridge RAM.");

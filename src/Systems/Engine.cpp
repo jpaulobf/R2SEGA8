@@ -310,10 +310,21 @@ int R2SEGA8::Systems::Engine::run()
         { input.setPlayerJoystick(player, joystick); };
         callbacks.inputEvent = [&](const SDL_Event &event, bool enabled)
         { input.handleEvent(event, enabled); };
+        // A placa é substituída ao carregar um slot. Reaplicar a entrada ao
+        // vivo antes do primeiro ciclo, mesmo sem uma nova apresentação.
+        int phaserX = -1, phaserY = -1;
+        bool phaserTrigger = false;
         callbacks.lightPhaser = [&](int x, int y, bool trigger)
         {
+            phaserX = x;
+            phaserY = y;
+            phaserTrigger = trigger;
+        };
+        const auto applyInput = [&](const R2SEGA8::Common::InputState &buttons)
+        {
+            board->setInput(buttons);
             if (auto *sms = dynamic_cast<R2SEGA8::Core::MasterSystem *>(board.get()))
-                sms->setLightPhaser(executionSettings.lightPhaserEnabled && !emulationPaused, x, y, trigger);
+                sms->setLightPhaser(executionSettings.lightPhaserEnabled, phaserX, phaserY, phaserTrigger);
         };
         callbacks.inputAvailability = [&](bool enabled)
         {
@@ -422,7 +433,7 @@ int R2SEGA8::Systems::Engine::run()
             resetRuntime();
             const auto buttons = input.update(inputEnabled && !emulationPaused, executionSettings);
             if (board && !emulationPaused && !rewinding)
-                board->setInput(buttons);
+                applyInput(buttons);
             if (timedBoard() && !emulationPaused)
             {
                 // A cadência da placa vale com ou sem sincronização da apresentação.
@@ -447,7 +458,7 @@ int R2SEGA8::Systems::Engine::run()
                         resetRuntime();
                         if (emulationPaused || loopMode != LoopMode::FastForward || !timedBoard())
                             break;
-                        board->setInput(input.update(inputEnabled, executionSettings));
+                        applyInput(input.update(inputEnabled, executionSettings));
                     }
                     if (rewinding)
                     {
