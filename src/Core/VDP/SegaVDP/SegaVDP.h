@@ -62,18 +62,28 @@ namespace R2SEGA8::Core
             std::array<std::array<std::uint8_t, FrameBytes>, 2> images{};
             std::array<std::uint8_t, 64> gameGearCram{};
             std::uint8_t gameGearCramLatch = 0;
+            std::uint8_t blankStart = Height;
+            bool refreshCollisionPending = false;
+            std::uint8_t phaserPulse = 0, phaserLatch = 0;
+            bool phaserLatchPending = false;
             template <class Archive>
-            void stateArchive(Archive &ar)
+            void stateArchiveCommon(Archive &ar)
             {
                 chip.stateArchive(ar);
                 ar(selectedSprites, selectedSpriteCount, selectedSpriteOverflow, spriteSelectionValid,
                    sprites, spriteCount, hardwareSpriteCount, images);
             }
-            // O formato do Master System permanece inalterado; o Game Gear acrescenta a CRAM e seu latch.
+            template <class Archive>
+            void stateArchive(Archive &ar)
+            {
+                stateArchiveCommon(ar);
+                ar(blankStart, refreshCollisionPending, phaserPulse, phaserLatch, phaserLatchPending);
+            }
+            // O Game Gear acrescenta apenas a CRAM e seu latch ao bloco comum.
             template <class Archive>
             void stateArchiveGameGear(Archive &ar)
             {
-                stateArchive(ar);
+                stateArchiveCommon(ar);
                 ar(gameGearCram, gameGearCramLatch);
             }
         };
@@ -139,15 +149,11 @@ namespace R2SEGA8::Core
 
         void setLightPhaserPosition(int x, int y)
         {
+            // Mover a mira impede novas detecções sem encurtar um pulso já emitido.
             phaserX_ = x;
             phaserY_ = y;
-            if (x < 0 || y < 0)
-            {
-                phaserLight_ = false;
-                phaserPulse_ = 0;
-            }
         }
-        bool lightPhaserLight() const { return phaserLight_; }
+        bool lightPhaserLight() const { return phaserPulse_ != 0; }
         bool takeLightPhaserLatch(std::uint8_t &value)
         {
             if (!phaserLatchPending_)
@@ -168,10 +174,15 @@ namespace R2SEGA8::Core
         static constexpr unsigned HBlankEventDot = DotsPerLine - 24;
         bool pal_ = false;
         int phaserX_ = -1, phaserY_ = -1;
-        bool phaserLight_ = false, phaserLatchPending_ = false;
-        unsigned phaserPulse_ = 0;
+        static constexpr std::uint8_t PhaserPulseDots = 64;
+        bool phaserLatchPending_ = false;
+        std::uint8_t phaserPulse_ = 0;
         std::uint8_t phaserLatch_ = 0;
         Model model_ = Model::MasterSystem;
+        std::uint8_t blankStart_ = Height;
+        bool refreshCollisionPending_ = false;
+        void resumeSpriteEvaluation();
+        unsigned spritePatternAddress(unsigned tile, unsigned row) const;
         std::array<std::uint8_t, 64> gameGearCram_{};
         std::uint8_t gameGearCramLatch_ = 0;
         State state_{};

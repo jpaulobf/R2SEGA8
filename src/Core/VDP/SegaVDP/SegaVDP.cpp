@@ -25,6 +25,11 @@ namespace R2SEGA8::Core
         s.images = images_;
         s.gameGearCram = gameGearCram_;
         s.gameGearCramLatch = gameGearCramLatch_;
+        s.blankStart = blankStart_;
+        s.refreshCollisionPending = refreshCollisionPending_;
+        s.phaserPulse = phaserPulse_;
+        s.phaserLatch = phaserLatch_;
+        s.phaserLatchPending = phaserLatchPending_;
     }
 
     void SegaVDP::restore(const Snapshot &s)
@@ -32,7 +37,7 @@ namespace R2SEGA8::Core
         if (s.chip.address >= 0x4000 || s.chip.code > 3 || s.chip.dot >= DotsPerLine ||
             s.chip.line >= linesPerFrame() || s.chip.masterPhase > 1 || s.chip.drawingImage > 1 ||
             s.selectedSpriteCount > 64 || s.spriteCount > 64 || s.hardwareSpriteCount > 8 ||
-            s.hardwareSpriteCount > s.spriteCount)
+            s.hardwareSpriteCount > s.spriteCount || s.blankStart > Height || s.phaserPulse > PhaserPulseDots)
             throw std::invalid_argument("Invalid Sega VDP state.");
         for (const auto &sprite : s.selectedSprites)
             if (sprite.index >= 64 || sprite.row >= 32)
@@ -55,6 +60,11 @@ namespace R2SEGA8::Core
         images_ = s.images;
         gameGearCram_ = s.gameGearCram;
         gameGearCramLatch_ = s.gameGearCramLatch;
+        blankStart_ = s.blankStart;
+        refreshCollisionPending_ = s.refreshCollisionPending;
+        phaserPulse_ = s.phaserPulse;
+        phaserLatch_ = s.phaserLatch;
+        phaserLatchPending_ = s.phaserLatchPending;
         prepareSpritePixels();
     }
 
@@ -125,6 +135,40 @@ namespace R2SEGA8::Core
         }
     }
 
+    unsigned SegaVDP::spritePatternAddress(unsigned tile, unsigned row) const
+    {
+        tile |= (state_.registers[6] & 4) << 6;
+        const unsigned mask = model_ == Model::GameGear ? 0x3fff : (0x27ff | ((state_.registers[6] & 3) << 11));
+        return (tile * 32 + row * 4) & mask;
+    }
+
+    void SegaVDP::resumeSpriteEvaluation()
+    {
+        const auto &r = state_.registers;
+        const unsigned start = blankStart_;
+        blankStart_ = Height;
+
+        // Modelo empírico do SMS1 (docs/Building.md). A reativação no início
+        // da linha pode deixar dados repetidos da SAT no circuito de colisão.
+        // Restringir à fase observada, sem ampliar a área de desenho/avaliação.
+        if ((state_.line & 7) || start >= state_.line || !(r[5] & 1))
+            return;
+        const unsigned sat = (r[5] & 0x7e) << 7;
+        // Hipótese para o bloco $80 do refresh: o byte +4 serve de Y e
+        // a comparação na fase 3 seleciona uma fileira a cada oito linhas.
+        constexpr unsigned index = 4;
+        const unsigned y = state_.vram[sat + 0x80 + index];
+        const unsigned row = (3u - y) & 7;
+        const unsigned scan = y + row;
+        if (scan < start || scan >= state_.line)
+            return;
+        const unsigned tile = state_.vram[sat + 0x80 + index * 2 + 1];
+        const unsigned address = spritePatternAddress(tile, row);
+        for (unsigned plane = 0; plane < 4; ++plane)
+            if (state_.vram[address + plane])
+                refreshCollisionPending_ = true;
+    }
+
     void SegaVDP::prepareSprites()
     {
         spriteCount_ = hardwareSpriteCount_ = 0;
@@ -152,10 +196,7 @@ namespace R2SEGA8::Core
             unsigned tile = state_.vram[(attribute + 1) & 0x3fff];
             if (height == 16)
                 tile &= ~1u;
-            tile |= (state_.registers[6] & 4) << 6;
-            const unsigned tileRow = selectedSprites_[i].row / scale;
-            const unsigned address = (tile * 32 + tileRow * 4) &
-                                     (model_ == Model::GameGear ? 0x3fff : (0x27ff | ((state_.registers[6] & 3) << 11)));
+            const unsigned address = spritePatternAddress(tile, selectedSprites_[i].row / scale);
             for (unsigned plane = 0; plane < 4; ++plane)
                 sprite.planes[plane] = state_.vram[(address + plane) & 0x3fff];
         }
@@ -298,7 +339,7 @@ namespace R2SEGA8::Core
         const bool light = phaserX_ >= 0 && phaserY_ >= 0 && dx >= -5 && dx <= 5 && dy >= -5 && dy <= 5 &&
                            dx * dx + dy * dy <= 25 &&
                            (image[offset] * 299 + image[offset + 1] * 587 + image[offset + 2] * 114) >= 160000;
-        if (light && !phaserLight_)
+        if (light && !lightPhaserLight())
         {
             // O sinal óptico chega depois do pixel; jogos calibram o contador
             // incluindo esse atraso e o deslocamento horizontal do vídeo.
@@ -308,8 +349,7 @@ namespace R2SEGA8::Core
         // Persiste por parte da linha, como o sensor, para que o Z80 consiga
         // amostrar o pulso entre leituras consecutivas da porta TH.
         if (light)
-            phaserPulse_ = 64;
-        phaserLight_ = phaserPulse_ != 0;
+            phaserPulse_ = PhaserPulseDots;
     }
 
     void SegaVDP::detectSpriteCollision(unsigned x)
@@ -329,10 +369,12 @@ namespace R2SEGA8::Core
             state_.masterPhase ^= 1;
             if (state_.masterPhase)
                 continue;
-            if (phaserPulse_ && --phaserPulse_ == 0)
-                phaserLight_ = false;
+            if (phaserPulse_)
+                --phaserPulse_;
             if (state_.dot == 0 && state_.line < Height)
             {
+                if (blankStart_ < Height && (state_.registers[1] & 0x40))
+                    resumeSpriteEvaluation();
                 // O primeiro quadro não tem uma linha anterior para capturar R8.
                 if (state_.line == 0 && state_.completedFrames == 0)
                     state_.horizontalScroll = state_.registers[8];
@@ -396,8 +438,15 @@ namespace R2SEGA8::Core
             if (++state_.dot == DotsPerLine)
             {
                 state_.dot = 0;
+                if (refreshCollisionPending_)
+                {
+                    if (state_.line + 1u < Height && (state_.registers[1] & 0x40))
+                        state_.status |= 0x20;
+                    refreshCollisionPending_ = false;
+                }
                 if (++state_.line == Height)
                 {
+                    blankStart_ = Height;
                     state_.drawingImage ^= 1;
                     ++state_.completedFrames;
                 }
@@ -482,7 +531,22 @@ namespace R2SEGA8::Core
         else if (state_.code == 2)
         {
             const bool wasLegacyGraphics = legacyGraphics();
+            const auto oldR1 = state_.registers[1];
             state_.registers[value & 0x0f] = static_cast<std::uint8_t>(state_.address);
+            if (!(state_.registers[0] & 4) || (state_.registers[1] & 3))
+            {
+                blankStart_ = Height;
+                refreshCollisionPending_ = false;
+            }
+            else if (model_ == Model::MasterSystem && state_.line < Height &&
+                     ((oldR1 ^ state_.registers[1]) & 0x40))
+            {
+                refreshCollisionPending_ = false;
+                if (oldR1 & 0x40)
+                    blankStart_ = static_cast<std::uint8_t>(state_.line);
+                else if (state_.dot != 0 && state_.dot < HBlankEventDot)
+                    blankStart_ = Height;
+            }
             if (wasLegacyGraphics != legacyGraphics())
             {
                 // A seleção anterior pertence a outra organização da tabela de sprites.
