@@ -30,6 +30,46 @@ namespace
             psg.write(static_cast<std::uint8_t>(0x9f | (channel << 5)));
     }
 
+    // A restauração recalcula toda a mistura. Compare com as atualizações
+    // incrementais, inclusive quando a escrita divide uma janela PCM.
+    void checkMixer(PSG::Variant variant, bool stereo)
+    {
+        PSG chip(PSG::DefaultClock, 44100, variant, false, stereo);
+        PSG rebuilt(PSG::DefaultClock, 44100, variant, false, stereo);
+        std::vector<float> actual, expected;
+        R2SEGA8::Common::AudioSettings settings;
+        settings.channels[1].volume = 37;
+        settings.channels[2].volume = 63;
+        chip.setAudioSettings(settings);
+        rebuilt.setAudioSettings(settings);
+        for (unsigned i = 0; i < 128; ++i)
+        {
+            const unsigned channel = i % 3;
+            tone(chip, channel, (i / 3) % 4);
+            chip.write(static_cast<std::uint8_t>(0x90 | (channel << 5) | (i & 7)));
+            chip.write(static_cast<std::uint8_t>(0xe0 | (i & 7)));
+            chip.write(0xf2);
+            if (stereo)
+                chip.setStereoRouting(static_cast<std::uint8_t>(i * 37));
+            chip.runClocks(31);
+            chip.write(0xf2);
+            check(!chip.ready(), "Repeated volume write must restart READY delay");
+            chip.takeSamples(actual);
+            rebuilt.restore(chip.snapshot());
+            check(chip.level() == rebuilt.level(), "Stale level after PSG write");
+            for (unsigned tick = 0; tick < 173; ++tick)
+            {
+                chip.tick();
+                rebuilt.tick();
+                check(chip.ready() == (tick >= 31), "READY delay after repeated write");
+                check(chip.level() == rebuilt.level(), "PSG output diverged after restore");
+            }
+            chip.takeSamples(actual);
+            rebuilt.takeSamples(expected);
+            check(actual == expected && !actual.empty(), "Incremental mixer changed PCM");
+        }
+    }
+
     // Mede o valor RMS no PCM após o transitório do filtro de DC.
     double rms(const std::vector<float> &samples)
     {
@@ -44,6 +84,9 @@ int main()
 {
     try
     {
+        checkMixer(PSG::Variant::Sega, false);
+        checkMixer(PSG::Variant::Sega, true);
+        checkMixer(PSG::Variant::TI, false);
         for (unsigned mode : {0u, 4u})
         {
             PSG sega(PSG::DefaultClock, PSG::DefaultSampleRate, PSG::Variant::Sega);
@@ -82,6 +125,16 @@ int main()
             sega.runClocks(256);
             check(sega.level() == 0.25f, "Sega zero and one periods produce constant output");
         }
+        // A escrita que sai do período constante deve refletir o bit real do tom.
+        sega.reset();
+        sega.write(0x90);
+        sega.write(0x82);
+        check(sega.level() == 0.0f, "Sega tone must leave constant output immediately");
+        sega.write(0x81);
+        check(sega.level() == 0.25f, "Sega tone must enter constant output immediately");
+        sega.write(0x01);
+        check(sega.level() == 0.0f, "High tone bits must also leave constant output");
+
         PSG psg;
         check(psg.ready() && psg.state().noiseShift == 0x10000 && psg.state().attenuation[0] == 0, "AN startup state/READY");
         psg.write(0x85);

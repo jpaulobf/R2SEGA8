@@ -1,4 +1,5 @@
 #include "Core/VDP/SegaVDP/SegaVDP.h"
+#include "Core/State/StateArchive.h"
 #include <iostream>
 #include <memory>
 #include <stdexcept>
@@ -273,6 +274,9 @@ namespace
         pixel(vdp, 0, 0, 0, 0, 255);   // Top rows ignore horizontal scroll.
         pixel(vdp, 192, 0, 255, 0, 0); // Right columns ignore vertical scroll.
         pixel(vdp, 3, 16, 0, 0, 255);  // Horizontal scroll resumes below line 15.
+        // Fine scroll splits one tile across the vertical scroll lock at x=192.
+        pixel(vdp, 191, 16, 255, 255, 255);
+        pixel(vdp, 192, 16, 0, 255, 0);
         reg(vdp, 0, 0x24);
         vdp.runMasterTicks(SegaVDP::MasterTicksPerFrame);
         pixel(vdp, 0, 0, 85, 85, 85); // Left-column blank uses backdrop.
@@ -473,7 +477,11 @@ namespace
             vdp.setRenderSprites(false);
             vdp.runMasterTicks(lineTicks);
             check(!(vdp.readStatus() & 0x20), "Overlaps wholly inside the masked column must not collide");
-            write(vdp, 0x3f80, 1, {1, 0, 1, 0});
+            write(vdp, 0x3f80, 1, {1});
+            vdp.runMasterTicks(64);
+            write(vdp, 0x3f82, 1, {1});
+            vdp.runMasterTicks(lineTicks - 64);
+            check(!(vdp.readStatus() & 0x20), "Already fetched X must survive changes to the SAT");
             vdp.runMasterTicks(8 * 2);
             check(!(vdp.readStatus() & 0x20), "Masked pixels must not set collision");
             vdp.runMasterTicks(10 * 2);
@@ -621,6 +629,106 @@ namespace
         check(!(sms->readStatus() & 0x20), "Transparent pattern must not trigger resume collision");
     }
 
+    void midTileWrites()
+    {
+        for (auto model : {SegaVDP::Model::MasterSystem, SegaVDP::Model::GameGear})
+        {
+            auto instance = std::make_unique<SegaVDP>(model);
+            auto &vdp = *instance;
+            const bool gg = model == SegaVDP::Model::GameGear;
+            const unsigned start = gg ? (24 * SegaVDP::DotsPerLine + 48) * 2 : 0;
+            const unsigned name = gg ? 0x38cc : 0x3800;
+            normalTables(vdp);
+            vdp.setRenderSprites(false);
+            reg(vdp, 0, 4);
+            reg(vdp, 1, 0x40);
+            if (gg)
+                write(vdp, 2, 3, {15, 0, 240, 0, 0, 15});
+            else
+                write(vdp, 1, 3, {3, 12, 48});
+            write(vdp, name, 1, {1, 0});
+            write(vdp, 32, 1, {0xff, 0});
+            write(vdp, 64, 1, {0x0c, 0xf3});
+            vdp.runMasterTicks(start + 3);
+            // Escrita entre os dois ticks do segundo pixel do mesmo tile.
+            write(vdp, 33, 1, {0xff});
+            vdp.runMasterTicks(2);
+            write(vdp, name, 1, {2});
+            vdp.runMasterTicks(2);
+            write(vdp, name + 1, 1, {2}); // Espelha horizontalmente.
+            vdp.runMasterTicks(2);
+            auto saved = std::make_unique<SegaVDP::Snapshot>();
+            vdp.snapshot(*saved);
+            write(vdp, 64, 1, {0xff, 0});
+            vdp.runMasterTicks(2);
+            vdp.restore(*saved);
+            vdp.runMasterTicks(2);
+            write(vdp, name + 1, 1, {0});
+            vdp.runMasterTicks(SegaVDP::MasterTicksPerFrame - start - 11);
+            // As escritas disputam a mesma janela. A célula já capturada não muda.
+            for (unsigned x = 0; x < 8; ++x)
+                pixel(vdp, x, 0, 255, 0, 0);
+            check(vdp.state().vram[33] == 0 && vdp.state().vram[name] == 1,
+                  "Superseded VRAM requests must not rewrite earlier addresses");
+        }
+    }
+
+    void midLinePaletteAndMasks()
+    {
+        auto saved = std::make_unique<SegaVDP::Snapshot>();
+        {
+            auto sms = std::make_unique<SegaVDP>();
+            auto &vdp = *sms;
+            normalTables(vdp);
+            reg(vdp, 0, 4);
+            reg(vdp, 1, 0x40);
+            reg(vdp, 8, 8);
+            write(vdp, 0x383e, 1, {0, 1}); // Com scroll, x=0 começa no tile 256.
+            write(vdp, 0x3800, 1, {1, 0});
+            write(vdp, 0x2000, 1, {0xff, 0, 0xff, 0});
+            write(vdp, 32, 1, {0, 0xff, 0, 0});
+            write(vdp, 1, 3, {0x03, 0x3f, 0, 0x0c, 0x3f});
+            vdp.runMasterTicks(2);
+            reg(vdp, 3, 0x7f);
+            vdp.runMasterTicks(2);
+            reg(vdp, 3, 0xff);
+            reg(vdp, 4, 3);
+            vdp.runMasterTicks(2);
+            write(vdp, 5, 3, {0x30});
+            vdp.snapshot(*saved);
+            reg(vdp, 2, 0);
+            reg(vdp, 4, 7);
+            write(vdp, 5, 3, {0});
+            vdp.restore(*saved);
+            vdp.runMasterTicks(2);
+            reg(vdp, 0, 0x44); // Trava o scroll horizontal nas primeiras 16 linhas.
+            vdp.runMasterTicks(2);
+            reg(vdp, 2, 0);
+            vdp.runMasterTicks(SegaVDP::MasterTicksPerFrame - 10);
+            pixel(vdp, 0, 0, 255, 255, 255);
+            pixel(vdp, 1, 0, 255, 255, 255);
+            pixel(vdp, 2, 0, 255, 255, 255);
+            for (unsigned x = 3; x < 8; ++x)
+                pixel(vdp, x, 0, 0, 0, 255); // CRAM continua viva durante o tile.
+            pixel(vdp, 8, 0, 255, 255, 255);
+            pixel(vdp, 16, 0, 0, 0, 0);
+        }
+        {
+            auto gg = std::make_unique<SegaVDP>(SegaVDP::Model::GameGear);
+            write(*gg, 0x20, 3, {0x0f, 0});
+            gg->runMasterTicks((24 * SegaVDP::DotsPerLine + 48) * 2);
+            write(*gg, 0x20, 3, {0xf0});
+            gg->snapshot(*saved);
+            write(*gg, 0x20, 3, {0, 15});
+            gg->restore(*saved);
+            gg->runMasterTicks(2);
+            gg->writeData(0); // Só a gravação ímpar efetiva o verde.
+            gg->runMasterTicks(SegaVDP::MasterTicksPerFrame);
+            pixel(*gg, 0, 0, 255, 0, 0);
+            pixel(*gg, 1, 0, 0, 255, 0);
+        }
+    }
+
     void sms1TableMasks()
     {
         // R2 bit 0 controla o espelhamento das linhas 16–27 do mapa.
@@ -665,6 +773,18 @@ namespace
             reg(vdp, 4, 3);
             vdp.runMasterTicks(SegaVDP::MasterTicksPerFrame);
             pixel(vdp, 0, 0, 255, 0, 0);
+
+            // R4 redireciona o plano 3 para 0x0003. Alterar o endereço original
+            // não afeta o pixel até a máscara de R4 mudar.
+            write(vdp, 9, 3, {0x30});
+            write(vdp, 0x0003, 1, {0x80});
+            vdp.runMasterTicks(SegaVDP::MasterTicksPerFrame * 2);
+            pixel(vdp, 0, 0, 0, 0, 255);
+            write(vdp, 0x0003, 1, {0});
+            vdp.runMasterTicks(64);
+            write(vdp, 0x2003, 1, {0x80});
+            vdp.runMasterTicks(SegaVDP::MasterTicksPerFrame * 2 - 64);
+            pixel(vdp, 0, 0, 255, 0, 0);
         }
         // R5 bit 0 seleciona a metade da SAT usada para X e índice de padrão.
         {
@@ -706,7 +826,8 @@ namespace
             for (unsigned i = 0; i < 4; ++i)
             {
                 reg(vdp, 6, 4 + i);
-                vdp.runMasterTicks(SegaVDP::MasterTicksPerFrame);
+                // R6 no dot zero já não altera o sprite preparado no HBlank anterior.
+                vdp.runMasterTicks(SegaVDP::MasterTicksPerFrame * 2);
                 const unsigned colors[4][3] = {{255, 0, 0}, {0, 255, 0}, {0, 0, 255}, {255, 255, 255}};
                 pixel(vdp, 16, 0, colors[i][0], colors[i][1], colors[i][2]);
             }
@@ -726,22 +847,59 @@ namespace
         write(vdp, 0x2000, 1, {0xff, 0, 0, 0});
         write(vdp, 17, 3, {0x03, 0x0c});
 
-        // Linha 0 seleciona o sprite para a linha 1. Mudanças de Y posteriores
-        // afetam a linha 2, mas X e padrão ainda são buscados para a linha 1.
+        // X já foi capturado no dot 256. As novas escritas chegam por slots distintos.
         constexpr unsigned selectedTicks = (SegaVDP::Width + 1) * 2;
         vdp.runMasterTicks(selectedTicks);
         write(vdp, 0x3f00, 1, {0xd0});
-        write(vdp, 0x3f80, 1, {32, 0});
-        write(vdp, 0x2000, 1, {0, 0xff, 0, 0});
-        vdp.runMasterTicks(SegaVDP::Height * SegaVDP::DotsPerLine * 2 - selectedTicks);
-        pixel(vdp, 16, 1, 0, 0, 0);
-        pixel(vdp, 32, 1, 0, 255, 0);
+        vdp.runMasterTicks(50);
+        write(vdp, 0x3f80, 1, {32});
+        vdp.runMasterTicks(64);
+        write(vdp, 0x2000, 1, {0});
+        vdp.runMasterTicks(64);
+        write(vdp, 0x2001, 1, {0xff});
+        vdp.runMasterTicks(SegaVDP::Height * SegaVDP::DotsPerLine * 2 - selectedTicks - 178);
+        pixel(vdp, 16, 1, 255, 0, 0);
+        pixel(vdp, 32, 1, 0, 0, 0);
         pixel(vdp, 32, 2, 0, 0, 0);
 
         // A última linha do quadro prepara a primeira linha ativa do seguinte.
         write(vdp, 0x3f00, 1, {0xff, 0xd0});
         vdp.runMasterTicks(SegaVDP::MasterTicksPerFrame);
         pixel(vdp, 32, 0, 0, 255, 0);
+    }
+
+    void spriteFetchReplay()
+    {
+        for (bool unlimited : {false, true})
+        {
+            auto instance = std::make_unique<SegaVDP>();
+            auto &vdp = *instance;
+            normalTables(vdp);
+            vdp.setSpriteUnlimited(unlimited);
+            reg(vdp, 0, 4);
+            write(vdp, 0x3f00, 1, {0, 0, 0, 0, 0, 0, 0, 0, 0, 0xd0});
+            write(vdp, 0x3f80, 1, {8, 0, 16, 0, 24, 0, 32, 0, 40, 0, 48, 0, 56, 0, 64, 0, 64, 0});
+            write(vdp, 0x2000, 1, {0x80, 0, 0x40, 0});
+            reg(vdp, 1, 0x40);
+            vdp.runMasterTicks(2);
+            write(vdp, 0x3f08, 1, {0xd0}); // Y do nono sprite já foi capturado.
+            vdp.runMasterTicks(260 * 2);
+            auto saved = std::make_unique<SegaVDP::Snapshot>();
+            vdp.snapshot(*saved);
+            check(saved->chip.fetchedSprites[0].planes[0] == 0x80 &&
+                      saved->chip.fetchedSprites[0].planes[2] == 0,
+                  "Sprite planes must use separate slots");
+            for (int pass = 0; pass < 2; ++pass)
+            {
+                if (pass)
+                    vdp.restore(*saved);
+                // O slot 280 fica entre as buscas dos primeiros e últimos quatro sprites.
+                write(vdp, 0x3f8e, 1, {8});
+                vdp.runMasterTicks((342 - 261 + 20) * 2);
+                check((vdp.readStatus() & 0x60) == 0x60, "Eighth sprite must use the new X, ninth must overflow");
+                check(vdp.state().fetchedSprites[0].planes[2] == 0x40, "High planes lost on replay");
+            }
+        }
     }
 
     void spriteOverflowTiming()
@@ -857,12 +1015,130 @@ namespace
         }
         check(vdp.verticalCounter() == 0, "Vertical counter returns to zero at next frame");
     }
+
+    std::vector<std::uint8_t> videoState(const SegaVDP &vdp)
+    {
+        auto snapshot = std::make_unique<SegaVDP::Snapshot>();
+        vdp.snapshot(*snapshot);
+        std::vector<std::uint8_t> bytes;
+        R2SEGA8::Core::StateArchive archive(bytes);
+        snapshot->stateArchive(archive);
+        archive(snapshot->gameGearCram, snapshot->gameGearCramLatch);
+        return bytes;
+    }
+
+    void mode4Slots()
+    {
+        for (auto model : {SegaVDP::Model::MasterSystem, SegaVDP::Model::GameGear})
+        {
+            auto instance = std::make_unique<SegaVDP>(model);
+            auto &vdp = *instance;
+            normalTables(vdp);
+            reg(vdp, 0, 4);
+            write(vdp, 0x3fff, 1, {0xa5, 0x5a});
+            write(vdp, 0x3808, 1, {1, 0});
+            write(vdp, 32, 1, {0xff, 0, 0, 0});
+            reg(vdp, 1, 0x40);
+            vdp.runMasterTicks(2);
+            command(vdp, 0x3fff, 0);
+            vdp.runMasterTicks(51);
+            check(vdp.state().accessPending && vdp.state().readBuffer == 0 && !vdp.state().address,
+                  "Prefetch must wait for dot 26 and wrap the pointer");
+            auto saved = std::make_unique<SegaVDP::Snapshot>();
+            vdp.snapshot(*saved);
+            for (int pass = 0; pass < 2; ++pass)
+            {
+                if (pass)
+                    vdp.restore(*saved);
+                vdp.runMasterTicks(1);
+                check(!vdp.state().accessPending && vdp.readData() == 0xa5, "Timed prefetch mismatch");
+                vdp.runMasterTicks(63);
+                check(vdp.state().accessPending && vdp.state().readBuffer == 0xa5, "Read buffer changed early");
+                vdp.runMasterTicks(1);
+                check(!vdp.state().accessPending && vdp.state().readBuffer == 0x5a, "Dot 58 must complete read");
+            }
+            vdp.restore(*saved);
+            // Mapa da coluna 4 no dot 24, escrita no 26 e planos baixos no 28.
+            write(vdp, 32, 1, {0x80});
+            check(vdp.state().vram[32] == 0xff, "VRAM write bypassed the slot");
+            vdp.snapshot(*saved);
+            vdp.runMasterTicks(5);
+            check(vdp.state().vram[32] == 0x80 && vdp.state().tiles[0].pixels == 0x10000000,
+                  "Pattern fetch did not see the intervening write");
+            const auto reference = videoState(vdp);
+            vdp.restore(*saved);
+            vdp.runMasterTicks(5);
+            check(videoState(vdp) == reference, "Mid-fetch snapshot did not replay");
+        }
+    }
+
+    void checkMasterClock(bool pal, bool gameGear)
+    {
+        auto create = [&]
+        {
+            auto vdp = gameGear ? std::make_unique<SegaVDP>(SegaVDP::Model::GameGear)
+                                : std::make_unique<SegaVDP>(pal);
+            normalTables(*vdp);
+            reg(*vdp, 0, 0x14);
+            reg(*vdp, 1, 0x60);
+            reg(*vdp, 10, 5);
+            command(*vdp, 0, 1);
+            for (unsigned i = 0; i < 0x4000; ++i)
+                vdp->writeData(static_cast<std::uint8_t>(i * 37 + i / 256));
+            command(*vdp, 0, 3);
+            for (unsigned i = 0; i < 64; ++i)
+                vdp->writeData(0xff);
+            if (!gameGear)
+                vdp->setLightPhaserPosition(60, 10);
+            return vdp;
+        };
+        auto single = create(), grouped = create();
+        constexpr unsigned lineTicks = SegaVDP::DotsPerLine * 2;
+        unsigned elapsed = 0;
+        auto advance = [&](unsigned ticks)
+        {
+            for (unsigned i = 0; i < ticks; ++i)
+                single->runMasterTicks(1);
+            grouped->runMasterTicks(ticks);
+            elapsed += ticks;
+            const auto &s = single->state(), &g = grouped->state();
+            check(g.masterPhase == (elapsed & 1) && g.dot == elapsed / 2 % SegaVDP::DotsPerLine &&
+                      g.line == elapsed / lineTicks % grouped->linesPerFrame(),
+                  "Master clock drift");
+            check(g.status == s.status && grouped->interrupt() == single->interrupt() &&
+                      grouped->lightPhaserLight() == single->lightPhaserLight(),
+                  "VDP signal mismatch");
+        };
+        advance(0);
+        advance(1);
+        advance(0);
+        advance(2);
+        // Três ticks por T-state, alternando entre um e dois dots.
+        for (unsigned i = 0; i < lineTicks * single->linesPerFrame() / 3; ++i)
+        {
+            advance(3);
+            if (i % 997 == 0)
+            {
+                check(grouped->readStatus() == single->readStatus(), "VDP status mismatch");
+                reg(*grouped, 8, i);
+                reg(*single, 8, i);
+            }
+        }
+        check(videoState(*grouped) == videoState(*single), "T-state video snapshot mismatch");
+        advance(lineTicks - 4);
+        advance(1);
+        advance(lineTicks * single->linesPerFrame() + 1);
+        check(videoState(*grouped) == videoState(*single), "Multi-line video snapshot mismatch");
+    }
 }
 
 int main()
 {
     try
     {
+        checkMasterClock(false, false);
+        checkMasterClock(true, false);
+        checkMasterClock(false, true);
         auto instance = std::make_unique<SegaVDP>();
         auto &vdp = *instance;
         command(vdp, 0x3fff, 1);
@@ -930,9 +1206,13 @@ int main()
         spriteStatusEdges();
         sms1DisplayResume();
         lightPhaserSnapshot();
+        midTileWrites();
+        mode4Slots();
+        midLinePaletteAndMasks();
         sms1TableMasks();
         spriteSelectionPipeline();
         spriteOverflowTiming();
+        spriteFetchReplay();
         lineInterrupts();
         horizontalTiming();
         horizontalCounterSequence();

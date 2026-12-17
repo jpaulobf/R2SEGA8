@@ -140,7 +140,29 @@ namespace
                     state->vram[0x3f83 + i * 4] = static_cast<Byte>(i | 0x80);
                 }
                 original->restore(*state);
-                original->runMasterTicks(VDP::MasterTicksPerFrame + 30 * VDP::MasterTicksPerLine);
+                // Compara o caminho da placa com o clock individual durante as buscas
+                // de sprites, incluindo a preparação de pedidos em ambos os meios do dot.
+                resumed->restore(*state);
+                auto advance = [&](unsigned ticks)
+                {
+                    for (unsigned i = 0; i < ticks; ++i)
+                        original->tick();
+                    resumed->runMasterTicks(ticks);
+                    check(sameState(original->state(), resumed->state()), "Grouped TMS9918 clock diverged");
+                };
+                advance(VDP::MasterTicksPerFrame + 29 * VDP::MasterTicksPerLine);
+                advance(0);
+                for (unsigned i = 0; i < VDP::MasterTicksPerLine / 3; ++i)
+                {
+                    if (i % 31 == 0)
+                    {
+                        original->writeData(static_cast<Byte>(i));
+                        resumed->writeData(static_cast<Byte>(i));
+                    }
+                    if (i % 47 == 0)
+                        check(original->readData() == resumed->readData(), "Grouped VRAM read diverged");
+                    advance(3);
+                }
                 for (unsigned phase = 0; phase < VDP::MasterTicksPerLine; ++phase)
                 {
                     if (phase % 71 == 0)

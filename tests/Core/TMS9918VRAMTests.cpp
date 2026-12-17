@@ -3,6 +3,7 @@
 #include <iostream>
 #include <memory>
 #include <stdexcept>
+#include <utility>
 #include <vector>
 
 namespace
@@ -210,7 +211,9 @@ namespace
                 state->line = 192;
             vdp->restore(*state);
             vdp->runMasterTicks(VDP::MasterTicksPerLine * 2ULL);
-            const unsigned maxTicks = mode == 0 || mode == 2 ? 86 : mode == 4 ? 38 : mode == 1 ? 34 : 22;
+            const unsigned maxTicks = mode == 0 || mode == 2 ? 86 : mode == 4 ? 38
+                                                                : mode == 1   ? 34
+                                                                              : 22;
             unsigned minimum = 110, maximum = 0, beyond = 0, worstPhase = 0, activeBeyond = 0, worstDot = 0;
             for (unsigned phase = 0; phase < VDP::MasterTicksPerLine; ++phase)
             {
@@ -249,11 +252,68 @@ namespace
             std::cout << "VRAM mode " << mode << ": " << minimum << ".." << maximum << " master clocks; TI nominal "
                       << maxTicks << ", samples above: " << beyond << " (active " << activeBeyond << "), worst phase: "
                       << worstPhase << ", dot: " << worstDot << "\n";
-            // Multicolor tem uma divergência conhecida entre a tabela da TI e o diagrama de slots;
-            // conserva a medição visível sem fixar como teste uma interpretação ainda não verificada.
-            if (mode != 4)
+            if (mode == 4)
+            {
+                // O maior intervalo do mapa é 311 -> 341. O pedido que
+                // perde o primeiro slot por um tick espera mais 59 ticks.
+                check(maximum == VDP::CPUAccessDelay + 2 * (341 - 311) - 1 && worstDot == 242,
+                      "Multicolor worst case must follow the horizontal slot gap");
+            }
+            else
                 check(!beyond, "The emulated access exceeded the corresponding nominal TI window");
         }
+    }
+
+    // Isola as três lacunas de borda do mapa de Multicolor. As fases
+    // contam o pedido, e não o instante posterior em que fica pronto.
+    void multicolorBorder()
+    {
+        auto vdp = scene(4);
+        vdp->runMasterTicks(2 * VDP::MasterTicksPerLine);
+        auto start = std::make_unique<VDP::State>(vdp->state());
+        unsigned late = 0, lost = 0;
+        for (unsigned phase = 0; phase < VDP::MasterTicksPerLine; ++phase)
+        {
+            *start = vdp->state();
+            start->vram[0x3800] = 0x5a;
+            // Primeiro slot elegível após a preparação da porta, em ticks
+            // relativos ao final da transferência anterior.
+            const unsigned ready = (phase + VDP::CPUAccessDelay + 2 * (63 - 1)) % VDP::MasterTicksPerLine;
+            unsigned borderWait = 0;
+            for (auto gap : {std::pair{7u, 29u}, std::pair{35u, 55u}, std::pair{311u, 341u}})
+                if (ready > gap.first * 2 && ready <= gap.second * 2)
+                    borderWait = gap.second * 2 - ready;
+            unsigned latency = 0;
+            for (bool writing : {false, true})
+            {
+                vdp->restore(*start);
+                address(*vdp, 0x3800, writing);
+                if (writing)
+                    vdp->writeData(0xa5);
+                unsigned elapsed = 0;
+                while (vdp->state().cpuAccessPending && elapsed < 80)
+                {
+                    ++elapsed;
+                    vdp->tick();
+                }
+                check(!vdp->state().cpuAccessPending && vdp->state().address == 0x3801,
+                      "Multicolor request must complete exactly once");
+                if (!writing)
+                {
+                    latency = elapsed;
+                    check(vdp->state().readBuffer == 0x5a, "Multicolor prefetch mismatch");
+                }
+                else
+                    check(latency == elapsed && vdp->state().vram[0x3800] == 0xa5, "Multicolor write mismatch");
+            }
+            check(borderWait ? latency == VDP::CPUAccessDelay + borderWait : latency <= VDP::CPUAccessDelay + 15,
+                  "Unexpected Multicolor delay outside the three border gaps");
+            late += latency > 38;
+            lost += latency > 45;
+            vdp->restore(*start);
+            vdp->tick();
+        }
+        std::cout << "Multicolor initial phases above 38/45 ticks: " << late << "/" << lost << "\n";
     }
 
     // Usa uma escrita real da CPU entre nome e cor/padrão para conferir os dados efetivamente apresentados.
@@ -337,6 +397,7 @@ int main()
         tooFast();
         slots();
         documentedAccessWindows();
+        multicolorBorder();
         backgroundRace();
         snapshots();
         std::cout << "TMS9918 VRAM arbitration, CPU delay/overwrite, slot maps, background fetch races and snapshots passed.\n";
