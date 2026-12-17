@@ -69,7 +69,33 @@ namespace R2SEGA8::Core
         void write(std::uint8_t value);
 
         // Avança um clock de entrada, incluindo divisor interno, READY e integração da saída PCM.
-        void tick();
+        void tick()
+        {
+            // Integra o nível anterior à borda do divisor. Um clock cruza no máximo
+            // uma janela PCM, inclusive quando a taxa da saída coincide com o clock.
+            if (stereo_)
+            {
+                stereoArea_[0] += stereoPerClock_[0];
+                stereoArea_[1] += stereoPerClock_[1];
+            }
+            else
+                sampleArea_ += levelPerClock_;
+
+            const auto phase = static_cast<std::uint64_t>(samplePhase_) + sampleRate_;
+            if (phase >= clockFrequency_)
+                finishSample(static_cast<unsigned>(phase - clockFrequency_));
+            else
+                samplePhase_ = static_cast<unsigned>(phase);
+
+            ++state_.clocks;
+            if (state_.busyClocks)
+                --state_.busyClocks;
+            if (++state_.divider == 16)
+            {
+                state_.divider = 0;
+                clockDivided();
+            }
+        }
 
         // Avança uma quantidade exata de clocks, sem depender de quadros de vídeo.
         void runClocks(std::uint64_t clocks);
@@ -80,6 +106,7 @@ namespace R2SEGA8::Core
         // Captura o estado do PSG e dos amostradores para restauração.
         Snapshot snapshot() const;
         // Valida antes de alterar o chip; descarta PCM já gerado e mantém as preferências atuais.
+        void validateSnapshot(const Snapshot &snapshot) const;
         void restore(const Snapshot &snapshot);
 
         // Retorna o nível lógico de READY para ligação ao barramento da máquina.
@@ -110,14 +137,15 @@ namespace R2SEGA8::Core
         // Recalcula a mistura dos quatro canais sem modificar contadores ou fases.
         void updateLevel();
 
-        // Integra um clock em janelas racionais, filtra DC e limita o armazenamento a 250 ms.
-        void sampleClock();
+        // Filtra a amostra completa e transfere a área excedente para a próxima janela.
+        void finishSample(unsigned overflow);
 
         State state_;
         Variant variant_;
         bool initiallyMuted_, stereo_;
         std::uint8_t stereoRouting_ = 0xff;
         std::array<float, 2> stereoLevel_{};
+        std::array<double, 2> stereoPerClock_{};
         std::array<double, 2> stereoArea_{}, stereoPreviousInput_{}, stereoPreviousOutput_{};
         Common::AudioSettings audioSettings_;
         unsigned clockFrequency_, sampleRate_, samplePhase_ = 0;

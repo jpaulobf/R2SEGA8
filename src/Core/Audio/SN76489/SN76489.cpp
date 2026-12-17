@@ -49,7 +49,7 @@ namespace R2SEGA8::Core
         return saved;
     }
 
-    void SN76489::restore(const Snapshot &saved)
+    void SN76489::validateSnapshot(const Snapshot &saved) const
     {
         const auto &s = saved.state;
         if (saved.clockFrequency != clockFrequency_ || saved.sampleRate != sampleRate_ || saved.samplePhase >= clockFrequency_ ||
@@ -67,7 +67,12 @@ namespace R2SEGA8::Core
                 if (!std::isfinite(saved.stereoArea[side]) || !std::isfinite(saved.stereoPreviousInput[side]) ||
                     !std::isfinite(saved.stereoPreviousOutput[side]))
                     throw std::invalid_argument("Invalid stereo SN76489 snapshot.");
-        state_ = s;
+    }
+
+    void SN76489::restore(const Snapshot &saved)
+    {
+        validateSnapshot(saved);
+        state_ = saved.state;
         stereoRouting_ = saved.stereoRouting;
         stereoArea_ = saved.stereoArea;
         stereoPreviousInput_ = saved.stereoPreviousInput;
@@ -86,12 +91,22 @@ namespace R2SEGA8::Core
         if (latch)
             state_.latch = (value >> 4) & 7;
         const auto channel = state_.latch >> 1;
+        state_.busyClocks = 32;
         if (state_.latch & 1)
+        {
+            if (state_.attenuation[channel] == (value & 15))
+                return;
             state_.attenuation[channel] = value & 15;
+            updateLevel();
+        }
         else if (channel < 3)
         {
             auto &tone = state_.tone[channel];
+            const auto previous = tone;
             tone = static_cast<std::uint16_t>(latch ? ((tone & 0x3f0) | (value & 15)) : ((tone & 15) | ((value & 0x3f) << 4)));
+            // Só o modo constante da Sega pode mudar a saída antes da próxima borda.
+            if (variant_ == Variant::Sega && (previous <= 1) != (tone <= 1))
+                updateLevel();
         }
         else
         {
@@ -99,8 +114,6 @@ namespace R2SEGA8::Core
             state_.noiseShift = variant_ == Variant::Sega ? 0x8000 : 0x10000;
             // A escrita reinicia o LFSR, mas não o contador nem o bit já apresentado na saída.
         }
-        state_.busyClocks = 32;
-        updateLevel();
     }
 
     unsigned SN76489::tonePeriod(unsigned channel) const
@@ -125,7 +138,8 @@ namespace R2SEGA8::Core
             if (!count)
             {
                 state_.output[channel] = !state_.output[channel];
-                changed = true;
+                if (variant_ != Variant::Sega || state_.tone[channel] > 1)
+                    changed = true;
                 count = tonePeriod(channel);
             }
         }
@@ -144,8 +158,9 @@ namespace R2SEGA8::Core
                 const auto feedback = ((state_.noiseShift >> 2) ^ ((state_.noise & 4) ? (state_.noiseShift >> 3) : 0)) & 1;
                 state_.noiseShift = (state_.noiseShift >> 1) | (feedback << 16);
             }
-            state_.output[3] = (state_.noiseShift & 1) != 0;
-            changed = true;
+            const bool output = (state_.noiseShift & 1) != 0;
+            changed |= state_.output[3] != output;
+            state_.output[3] = output;
             count = noisePeriod();
         }
         if (changed)
@@ -161,12 +176,18 @@ namespace R2SEGA8::Core
             {
                 const float value = volume_[state_.attenuation[channel]] * channelGains_[channel];
                 level_ += value;
+                if (!stereo_)
+                    continue;
                 if (stereoRouting_ & (0x10u << channel))
                     stereoLevel_[0] += value;
                 if (stereoRouting_ & (0x01u << channel))
                     stereoLevel_[1] += value;
             }
-        levelPerClock_ = static_cast<double>(level_) * sampleRate_;
+        if (stereo_)
+            for (unsigned side = 0; side < 2; ++side)
+                stereoPerClock_[side] = static_cast<double>(stereoLevel_[side]) * sampleRate_;
+        else
+            levelPerClock_ = static_cast<double>(level_) * sampleRate_;
     }
 
     void SN76489::setStereoRouting(std::uint8_t routing)
@@ -184,22 +205,11 @@ namespace R2SEGA8::Core
         updateLevel();
     }
 
-    void SN76489::sampleClock()
+    void SN76489::finishSample(unsigned overflow)
     {
-        // sampleRate_ <= clockFrequency_: cada clock cruza no máximo uma fronteira de amostra.
-        // Integra o intervalo inteiro e transfere a área excedente para a janela seguinte.
-        const auto phase = static_cast<std::uint64_t>(samplePhase_) + sampleRate_;
         // Os lados compartilham a fase de amostragem, mas mantêm integração e filtro independentes.
         if (stereo_)
         {
-            for (unsigned side = 0; side < 2; ++side)
-                stereoArea_[side] += static_cast<double>(stereoLevel_[side]) * sampleRate_;
-            if (phase < clockFrequency_)
-            {
-                samplePhase_ = static_cast<unsigned>(phase);
-                return;
-            }
-            const auto overflow = static_cast<unsigned>(phase - clockFrequency_);
             for (unsigned side = 0; side < 2; ++side)
             {
                 const double excess = static_cast<double>(stereoLevel_[side]) * overflow;
@@ -214,13 +224,6 @@ namespace R2SEGA8::Core
             samplePhase_ = overflow;
             return;
         }
-        sampleArea_ += levelPerClock_;
-        if (phase < clockFrequency_)
-        {
-            samplePhase_ = static_cast<unsigned>(phase);
-            return;
-        }
-        const auto overflow = static_cast<unsigned>(phase - clockFrequency_);
         const double excess = static_cast<double>(level_) * overflow;
         const double input = (sampleArea_ - excess) / clockFrequency_;
         const double output = input - previousInput_ + highPass_ * previousOutput_;
@@ -231,20 +234,6 @@ namespace R2SEGA8::Core
             samples_.push_back(static_cast<float>(std::clamp(output, -1.0, 1.0)) * masterGain_);
         samplePhase_ = overflow;
         sampleArea_ = excess;
-    }
-
-    void SN76489::tick()
-    {
-        // A saída vale durante este intervalo; a borda ao final pode iniciar o próximo nível.
-        sampleClock();
-        ++state_.clocks;
-        if (state_.busyClocks)
-            --state_.busyClocks;
-        if (++state_.divider == 16)
-        {
-            state_.divider = 0;
-            clockDivided();
-        }
     }
 
     void SN76489::runClocks(std::uint64_t clocks)
