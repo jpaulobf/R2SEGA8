@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(R2SEGA8 VERSION 0.6.2 LANGUAGES C CXX)
+project(R2SEGA8 VERSION 0.6.5 LANGUAGES C CXX)
 set_source_files_properties(src/Window/Window.cpp PROPERTIES COMPILE_DEFINITIONS "R2_APP_VERSION=\"${PROJECT_VERSION}\"")
 
 if(MSVC)
@@ -118,7 +118,13 @@ if(R2SEGA8_BUILD_GUI)
 endif()
 
 include(CTest)
+add_executable(core_benchmark EXCLUDE_FROM_ALL tests/Core/CoreBenchmark.cpp)
+target_link_libraries(core_benchmark PRIVATE r2sega8_core)
+
 if(BUILD_TESTING)
+    add_executable(state_atomicity_tests tests/Systems/StateAtomicityTests.cpp)
+    target_link_libraries(state_atomicity_tests PRIVATE r2sega8_core)
+    add_test(NAME state_atomicity_tests COMMAND state_atomicity_tests)
     add_executable(master_system_state_tests tests/Systems/MasterSystemStateTests.cpp)
     target_link_libraries(master_system_state_tests PRIVATE r2sega8_core)
     add_test(NAME master_system_state_tests COMMAND master_system_state_tests)
