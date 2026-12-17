@@ -14,6 +14,21 @@ namespace R2SEGA8::Core
         static constexpr unsigned DotsPerLine = 342, LinesPerFrame = 262, PalLinesPerFrame = 313;
         static constexpr unsigned MasterTicksPerFrame = DotsPerLine * 2 * LinesPerFrame;
         static constexpr unsigned FrameBytes = Width * Height * 4;
+        struct TileFetch
+        {
+            std::uint16_t entry = 0, pattern = 0;
+            std::uint32_t pixels = 0;
+            template <class Archive>
+            void state(Archive &ar) { ar(entry, pattern, pixels); }
+        };
+        struct SpriteFetch
+        {
+            std::uint8_t x = 0;
+            std::uint16_t address = 0;
+            std::array<std::uint8_t, 4> planes{};
+            template <class Archive>
+            void state(Archive &ar) { ar(x, address, planes); }
+        };
         struct State
         {
             std::array<std::uint8_t, 0x4000> vram{};
@@ -28,12 +43,21 @@ namespace R2SEGA8::Core
             std::uint8_t lineCounter = 0;
             bool lineInterruptPending = false, frameInterruptPending = false;
             std::uint64_t completedFrames = 0;
+            // Mode 4: a VRAM pode mudar depois de cada busca, inclusive antes de salvar.
+            std::array<TileFetch, 4> tiles{};
+            std::array<std::uint8_t, 64> spriteY{};
+            std::array<SpriteFetch, 8> fetchedSprites{};
+            bool spritesFetched = false;
+            bool accessPending = false, accessWrite = false;
+            std::uint16_t accessAddress = 0;
+            std::uint8_t accessData = 0;
             template <class Archive>
             void stateArchive(Archive &ar)
             {
                 ar(vram, cram, registers, address, code, readBuffer, status, secondControlByte, dot, line,
                    masterPhase, drawingImage, horizontalScroll, verticalScroll, lineCounter,
                    lineInterruptPending, frameInterruptPending, completedFrames);
+                ar(tiles, spriteY, fetchedSprites, spritesFetched, accessPending, accessWrite, accessAddress, accessData);
             }
         };
 
@@ -89,7 +113,7 @@ namespace R2SEGA8::Core
         };
 
         // Inicializa o perfil Master System com temporização NTSC ou PAL.
-        explicit SegaVDP(bool pal = false) : pal_(pal) {}
+        explicit SegaVDP(bool pal = false) : pal_(pal) { rebuildVideoTables(); }
         enum class Model
         {
             MasterSystem,
@@ -97,7 +121,7 @@ namespace R2SEGA8::Core
         };
 
         // Inicializa o modelo indicado com temporização NTSC.
-        explicit SegaVDP(Model model) : model_(model) {}
+        explicit SegaVDP(Model model) : model_(model) { rebuildVideoTables(); }
 
         // Retorna o total de linhas do quadro no perfil de temporização atual.
         unsigned linesPerFrame() const { return pal_ ? PalLinesPerFrame : LinesPerFrame; }
@@ -109,7 +133,7 @@ namespace R2SEGA8::Core
             return static_cast<std::uint8_t>(dot < 296 ? dot / 2 : 0xe9 + (dot - 296) / 2);
         }
 
-        // A VRAM e CRAM inicializam em zero por convenção; os acessos são imediatos nesta etapa.
+        // A porta de VRAM disputa slots com as buscas do Mode 4 durante a imagem ativa.
         std::uint8_t readData();
         void writeData(std::uint8_t value);
         std::uint8_t readStatus();
@@ -167,6 +191,7 @@ namespace R2SEGA8::Core
         void snapshot(Snapshot &snapshot) const;
 
         // Valida e restaura o snapshot de vídeo do modelo atual.
+        void validateSnapshot(const Snapshot &snapshot) const;
         void restore(const Snapshot &snapshot);
 
     private:
@@ -186,6 +211,28 @@ namespace R2SEGA8::Core
         std::array<std::uint8_t, 64> gameGearCram_{};
         std::uint8_t gameGearCramLatch_ = 0;
         State state_{};
+        // Valores derivados da CRAM e dos registradores, fora do snapshot.
+        std::array<std::array<std::uint8_t, 4>, 48> palette_{}; // CRAM seguida da paleta fixa do SMS.
+        struct BackgroundRow
+        {
+            unsigned nameAddress, row;
+        };
+        BackgroundRow backgroundRows_[2];
+        // Índices de cor do Mode 4 derivados da VRAM. A paleta ainda é consultada por dot.
+        std::array<std::uint32_t, 0x4000 / 4> patternRows_{};
+        void updatePattern(unsigned address, std::uint8_t value);
+        void requestVRAM(bool write, std::uint8_t data = 0);
+        void serviceVRAM();
+        void fetchTile(unsigned column, unsigned phase, bool locked = false);
+        void clockMode4();
+        void fetchSprite(unsigned slot, unsigned phase);
+        unsigned scrollX_, lowPlaneMask_, highPlaneMask_;
+        void prepareBackgroundLine();
+        unsigned firstVisibleDot_, paletteBase_;
+        void updateDisplayMode();
+        void updateTableMasks();
+        void updateColor(unsigned index);
+        void rebuildVideoTables();
         std::array<SelectedSprite, 64> selectedSprites_{};
         unsigned selectedSpriteCount_ = 0;
         bool selectedSpriteOverflow_ = false, spriteSelectionValid_ = false;

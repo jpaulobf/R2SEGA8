@@ -1,4 +1,5 @@
 #include "SegaVDP.h"
+#include <cstring>
 #include <stdexcept>
 
 namespace R2SEGA8::Core
@@ -10,6 +11,84 @@ namespace R2SEGA8::Core
             0x00, 0x00, 0x08, 0x0c, 0x10, 0x30, 0x01, 0x3c,
             0x02, 0x03, 0x05, 0x0f, 0x04, 0x33, 0x15, 0x3f};
         constexpr unsigned legacySpriteLimit = 4;
+
+        // Cada bit do plano contribui para um dos oito pixels de quatro bits.
+        constexpr auto spreadPlane = []
+        {
+            std::array<std::uint32_t, 256> table{};
+            for (unsigned byte = 0; byte < table.size(); ++byte)
+                for (unsigned bit = 0; bit < 8; ++bit)
+                    table[byte] |= ((byte >> bit) & 1u) << (bit * 4);
+            return table;
+        }();
+    }
+
+    void SegaVDP::updatePattern(unsigned address, std::uint8_t value)
+    {
+        const unsigned plane = address & 3;
+        auto &row = patternRows_[address >> 2];
+        row = (row & ~(0x11111111u << plane)) | (spreadPlane[value] << plane);
+    }
+
+    void SegaVDP::updateColor(unsigned index)
+    {
+        if (model_ == Model::GameGear)
+        {
+            const auto low = gameGearCram_[index * 2], high = gameGearCram_[index * 2 + 1];
+            palette_[index] = {std::uint8_t((low & 15) * 17), std::uint8_t((low >> 4) * 17),
+                               std::uint8_t(high * 17), 255};
+        }
+        else
+        {
+            const auto color = index < 32 ? state_.cram[index] : smsLegacyPalette[index - 32];
+            palette_[index] = {std::uint8_t((color & 3) * 85), std::uint8_t(((color >> 2) & 3) * 85),
+                               std::uint8_t(((color >> 4) & 3) * 85), 255};
+        }
+    }
+
+    void SegaVDP::prepareBackgroundLine()
+    {
+        const auto &r = state_.registers;
+        const unsigned y = state_.line;
+        scrollX_ = (r[0] & 0x40) && y < 16 ? 0 : state_.horizontalScroll;
+        const unsigned base = (r[2] & 0x0e) << 10;
+        const unsigned mask = model_ == Model::GameGear ? 0x3fff : 0x3bff | ((r[2] & 1) << 10);
+        // R0 pode fixar as oito colunas da direita.
+        const auto row = [&](unsigned tileY)
+        {
+            return BackgroundRow{(base + (tileY / 8) * 64) & mask, tileY & 7};
+        };
+        backgroundRows_[0] = row((y + state_.verticalScroll) % 224);
+        backgroundRows_[1] = (r[0] & 0x80) ? row(y) : backgroundRows_[0];
+    }
+
+    void SegaVDP::updateTableMasks()
+    {
+        const auto &r = state_.registers;
+        const bool gg = model_ == Model::GameGear;
+        // Cada linha decodificada corresponde a quatro bytes da VRAM.
+        lowPlaneMask_ = (gg ? 0x3fff : 0x003f | (r[3] << 6)) >> 2;
+        highPlaneMask_ = (gg ? 0x3fff : 0x07ff | ((r[4] & 7) << 11)) >> 2;
+    }
+
+    void SegaVDP::updateDisplayMode()
+    {
+        const bool mode4 = (state_.registers[0] & 4) != 0;
+        const bool legacy = legacyGraphics();
+        paletteBase_ = legacy && model_ == Model::MasterSystem ? 32 : 16;
+        if (!(state_.registers[1] & 0x40) || !(legacy || mode4))
+            firstVisibleDot_ = Width;
+        else
+            firstVisibleDot_ = mode4 && (state_.registers[0] & 0x20) ? 8 : 0;
+    }
+
+    void SegaVDP::rebuildVideoTables()
+    {
+        updateDisplayMode();
+        updateTableMasks();
+        prepareBackgroundLine();
+        for (unsigned i = 0; i < (model_ == Model::GameGear ? 32u : palette_.size()); ++i)
+            updateColor(i);
     }
 
     void SegaVDP::snapshot(Snapshot &s) const
@@ -32,13 +111,19 @@ namespace R2SEGA8::Core
         s.phaserLatchPending = phaserLatchPending_;
     }
 
-    void SegaVDP::restore(const Snapshot &s)
+    void SegaVDP::validateSnapshot(const Snapshot &s) const
     {
-        if (s.chip.address >= 0x4000 || s.chip.code > 3 || s.chip.dot >= DotsPerLine ||
+        if (s.chip.address >= 0x4000 || s.chip.accessAddress >= 0x4000 || s.chip.code > 3 || s.chip.dot >= DotsPerLine ||
             s.chip.line >= linesPerFrame() || s.chip.masterPhase > 1 || s.chip.drawingImage > 1 ||
             s.selectedSpriteCount > 64 || s.spriteCount > 64 || s.hardwareSpriteCount > 8 ||
             s.hardwareSpriteCount > s.spriteCount || s.blankStart > Height || s.phaserPulse > PhaserPulseDots)
             throw std::invalid_argument("Invalid Sega VDP state.");
+        for (const auto &tile : s.chip.tiles)
+            if (tile.pattern >= patternRows_.size())
+                throw std::invalid_argument("Invalid VDP tile fetch.");
+        for (const auto &sprite : s.chip.fetchedSprites)
+            if (sprite.address > 0x3ffc)
+                throw std::invalid_argument("Invalid VDP sprite fetch.");
         for (const auto &sprite : s.selectedSprites)
             if (sprite.index >= 64 || sprite.row >= 32)
                 throw std::invalid_argument("Invalid Sega VDP sprite selection.");
@@ -49,7 +134,18 @@ namespace R2SEGA8::Core
             for (std::size_t i = 1; i < s.gameGearCram.size(); i += 2)
                 if (s.gameGearCram[i] > 15)
                     throw std::invalid_argument("Invalid Game Gear palette state.");
+    }
+
+    void SegaVDP::restore(const Snapshot &s)
+    {
+        validateSnapshot(s);
         state_ = s.chip;
+        for (unsigned i = 0; i < patternRows_.size(); ++i)
+        {
+            const auto *planes = state_.vram.data() + i * 4;
+            patternRows_[i] = spreadPlane[planes[0]] | (spreadPlane[planes[1]] << 1) |
+                              (spreadPlane[planes[2]] << 2) | (spreadPlane[planes[3]] << 3);
+        }
         selectedSprites_ = s.selectedSprites;
         selectedSpriteCount_ = s.selectedSpriteCount;
         selectedSpriteOverflow_ = s.selectedSpriteOverflow;
@@ -60,6 +156,7 @@ namespace R2SEGA8::Core
         images_ = s.images;
         gameGearCram_ = s.gameGearCram;
         gameGearCramLatch_ = s.gameGearCramLatch;
+        rebuildVideoTables();
         blankStart_ = s.blankStart;
         refreshCollisionPending_ = s.refreshCollisionPending;
         phaserPulse_ = s.phaserPulse;
@@ -114,7 +211,8 @@ namespace R2SEGA8::Core
         const unsigned limit = legacy ? legacySpriteLimit : 8;
         for (unsigned index = 0; index < entries; ++index)
         {
-            const auto y = state_.vram[base + index * (legacy ? 4 : 1)];
+            const auto y = !legacy && state_.dot == Width ? state_.spriteY[index]
+                                                          : state_.vram[base + index * (legacy ? 4 : 1)];
             if (y == 0xd0)
                 break;
             const unsigned row = (line - y - 1) & 0xff;
@@ -169,6 +267,29 @@ namespace R2SEGA8::Core
                 refreshCollisionPending_ = true;
     }
 
+    void SegaVDP::fetchSprite(unsigned slot, unsigned phase)
+    {
+        if (slot >= selectedSpriteCount_)
+            return;
+        auto &fetch = state_.fetchedSprites[slot];
+        if (phase == 0)
+        {
+            const auto &r = state_.registers;
+            const auto &selected = selectedSprites_[slot];
+            const unsigned base = ((r[5] & 0x7e) << 7) | ((model_ == Model::GameGear || (r[5] & 1)) ? 0x80 : 0);
+            const unsigned attribute = base + selected.index * 2;
+            fetch.x = state_.vram[attribute];
+            const unsigned tile = state_.vram[attribute + 1] & ((r[1] & 2) ? 0xfe : 0xff);
+            fetch.address = static_cast<std::uint16_t>(spritePatternAddress(tile, selected.row >> (r[1] & 1)));
+        }
+        else
+        {
+            const unsigned plane = phase == 1 ? 0 : 2;
+            fetch.planes[plane] = state_.vram[fetch.address + plane];
+            fetch.planes[plane + 1] = state_.vram[fetch.address + plane + 1];
+        }
+    }
+
     void SegaVDP::prepareSprites()
     {
         spriteCount_ = hardwareSpriteCount_ = 0;
@@ -188,6 +309,14 @@ namespace R2SEGA8::Core
         const unsigned scale = (state_.registers[1] & 1) ? 2 : 1;
         for (unsigned i = 0; i < selectedSpriteCount_; ++i)
         {
+            if (state_.spritesFetched && i < 8)
+            {
+                const auto &fetch = state_.fetchedSprites[i];
+                auto &sprite = sprites_[spriteCount_++];
+                sprite.x = fetch.x - ((state_.registers[0] & 8) ? 8 : 0);
+                sprite.planes = fetch.planes;
+                continue;
+            }
             const unsigned index = selectedSprites_[i].index;
             // No 315-5124, R5 bit 0 mascara A7 das leituras de X e padrão.
             const auto attribute = (base + ((model_ == Model::GameGear || (state_.registers[5] & 1)) ? 0x80 : 0) + index * 2) & 0x3fff;
@@ -268,78 +397,108 @@ namespace R2SEGA8::Core
         }
     }
 
+    void SegaVDP::fetchTile(unsigned column, unsigned phase, bool locked)
+    {
+        auto &tile = state_.tiles[column & 3];
+        if (!phase)
+        {
+            const auto &line = backgroundRows_[locked || column >= 24];
+            const unsigned address = line.nameAddress + ((column - (scrollX_ >> 3)) & 31) * 2;
+            tile.entry = state_.vram[address] | (state_.vram[address + 1] << 8);
+            const unsigned row = (tile.entry & 0x0400) ? 7 - line.row : line.row;
+            tile.pattern = static_cast<std::uint16_t>((tile.entry & 0x1ff) * 8 + row);
+        }
+        else if (phase == 4)
+            tile.pixels = patternRows_[tile.pattern & lowPlaneMask_] & 0x33333333u;
+        else
+            tile.pixels |= patternRows_[tile.pattern & highPlaneMask_] & 0xccccccccu;
+    }
+
+    void SegaVDP::clockMode4()
+    {
+        // Origem no primeiro pixel ativo. As buscas do fundo adiantam oito dots.
+        const unsigned dot = state_.dot;
+        const unsigned sat = (state_.registers[5] & 0x7e) << 7;
+        if (dot < 248)
+        {
+            if ((dot & 7) != 2)
+            {
+                if (state_.line < Height)
+                    fetchTile(1 + dot / 8, dot & 7);
+            }
+            else if ((dot & 31) != 26)
+            {
+                const unsigned index = 16 + (dot / 32) * 6 + ((dot & 31) / 8) * 2;
+                state_.spriteY[index] = state_.vram[sat + index];
+                state_.spriteY[index + 1] = state_.vram[sat + index + 1];
+            }
+            else if (state_.accessPending)
+                serviceVRAM();
+        }
+        else if (dot >= 318 && dot < 334)
+        {
+            const unsigned index = dot - 318;
+            state_.spriteY[index] = state_.vram[sat + index];
+            state_.spriteY[index + 1] = state_.vram[sat + index + 1];
+        }
+        else if ((dot >= 256 && dot < 280) || (dot >= 290 && dot < 314))
+        {
+            // Dois grupos de quatro. Cada par lê X/nome, depois os planos 0/1 e 2/3.
+            const unsigned offset = dot < 280 ? dot - 256 : dot - 290;
+            const unsigned pair = (dot < 280 ? 0 : 4) + (offset / 12) * 2;
+            const unsigned step = (offset % 12) / 2;
+            const unsigned slot = pair + (step == 1 || step >= 4);
+            fetchSprite(slot, step < 2 ? 0 : 1 + (step & 1));
+            if (dot == 312)
+                state_.spritesFetched = true;
+        }
+        else if (state_.accessPending && (dot < 334 || dot == 336))
+            serviceVRAM();
+    }
+
     void SegaVDP::drawPixel()
     {
         const auto x = state_.dot, y = state_.line;
-        const bool legacy = legacyGraphics();
-        const bool mode4 = (state_.registers[0] & 0x04) != 0;
-        const bool display = (state_.registers[1] & 0x40) != 0;
-        const bool maskedColumn = mode4 && (state_.registers[0] & 0x20) && x < 8;
-        const unsigned backdrop = state_.registers[7] & 15;
-        unsigned paletteIndex = (legacy ? 0 : 16) + backdrop;
+        const bool visible = x >= firstVisibleDot_;
+        const bool mode4 = (state_.registers[0] & 4) != 0;
+        unsigned paletteIndex = paletteBase_ + (state_.registers[7] & 15);
         bool backgroundPriority = false;
-        if (legacy && display && renderTiles_)
+        if (visible && renderTiles_ && mode4)
         {
-            const auto color = legacyBackgroundColor(x, y);
-            if (color)
-                paletteIndex = color;
-        }
-        else if (mode4 && display && renderTiles_ && !maskedColumn)
-        {
-            // R8 desloca o fundo para a direita; R9 move o fundo para cima.
-            const unsigned scrollX = (state_.registers[0] & 0x40) && y < 16 ? 0 : state_.horizontalScroll;
             // O scroll fino deixa uma faixa inicial na cor zero da paleta de fundo.
-            if (x < (scrollX & 7))
+            if (x < (scrollX_ & 7))
                 paletteIndex = 0;
             else
             {
-                const unsigned scrollY = (state_.registers[0] & 0x80) && x >= 192 ? 0 : state_.verticalScroll;
-                const unsigned tileX = (x + 256 - scrollX) & 0xff;
-                const unsigned tileY = (y + scrollY) % 224;
-                const unsigned nameBase = (state_.registers[2] & 0x0e) << 10;
-                const unsigned nameMask = model_ == Model::GameGear ? 0x3fff : 0x3bff | ((state_.registers[2] & 1) << 10);
-                const unsigned nameAddress = (nameBase + ((tileY / 8) * 32 + tileX / 8) * 2) & nameMask;
-                const unsigned entry = state_.vram[nameAddress] | (state_.vram[(nameAddress + 1) & 0x3fff] << 8);
-                const unsigned row = (entry & 0x0400) ? 7 - (tileY & 7) : tileY & 7;
+                const unsigned tileX = (x - scrollX_) & 0xff;
+                const auto &tile = state_.tiles[((x - (scrollX_ & 7)) / 8) & 3];
+                const auto entry = tile.entry;
                 const unsigned column = (entry & 0x0200) ? tileX & 7 : 7 - (tileX & 7);
-                const unsigned pattern = (entry & 0x1ff) * 32 + row * 4;
-                unsigned color = 0;
-                for (unsigned plane = 0; plane < 4; ++plane)
-                {
-                    // R3 mascara A6–A13 nos planos 0/1; R4 mascara A11–A13 nos planos 2/3.
-                    const unsigned mask = model_ == Model::GameGear ? 0x3fff : (plane < 2 ? (0x003f | (state_.registers[3] << 6)) : (0x07ff | ((state_.registers[4] & 7) << 11)));
-                    color |= ((state_.vram[(pattern + plane) & mask] >> column) & 1) << plane;
-                }
+                const unsigned color = (tile.pixels >> (column * 4)) & 15;
                 paletteIndex = ((entry & 0x0800) ? 16 : 0) + color;
                 backgroundPriority = (entry & 0x1000) && color;
             }
         }
-        if ((legacy || mode4) && display && renderSprites_ && spritePixels_[x] && !backgroundPriority && !maskedColumn)
-            paletteIndex = (legacy ? 0 : 16) + spritePixels_[x];
+        else if (visible && renderTiles_)
+        {
+            const auto color = legacyBackgroundColor(x, y);
+            if (color)
+                paletteIndex = paletteBase_ + color;
+        }
+        if (visible && renderSprites_ && spritePixels_[x] && !backgroundPriority)
+            paletteIndex = paletteBase_ + spritePixels_[x];
         auto &image = images_[state_.drawingImage];
         const auto offset = (y * Width + x) * 4;
-        if (model_ == Model::GameGear)
-        {
-            if (legacy)
-                paletteIndex += 16;
-            const auto low = gameGearCram_[paletteIndex * 2], high = gameGearCram_[paletteIndex * 2 + 1];
-            image[offset] = (low & 15) * 17;
-            image[offset + 1] = (low >> 4) * 17;
-            image[offset + 2] = (high & 15) * 17;
-        }
-        else
-        {
-            const auto color = legacy ? smsLegacyPalette[paletteIndex] : state_.cram[paletteIndex];
-            image[offset] = (color & 3) * 85;
-            image[offset + 1] = ((color >> 2) & 3) * 85;
-            image[offset + 2] = ((color >> 4) & 3) * 85;
-        }
-        image[offset + 3] = 255;
+        const auto &rgba = palette_[paletteIndex];
+        std::memcpy(&image[offset], rgba.data(), rgba.size());
+        if (phaserX_ < 0 || phaserY_ < 0)
+            return;
         const int dx = static_cast<int>(x) - phaserX_, dy = static_cast<int>(y) - phaserY_;
-        const bool light = phaserX_ >= 0 && phaserY_ >= 0 && dx >= -5 && dx <= 5 && dy >= -5 && dy <= 5 &&
-                           dx * dx + dy * dy <= 25 &&
-                           (image[offset] * 299 + image[offset + 1] * 587 + image[offset + 2] * 114) >= 160000;
-        if (light && !lightPhaserLight())
+        if (dx < -5 || dx > 5 || dy < -5 || dy > 5 || dx * dx + dy * dy > 25)
+            return;
+        if (rgba[0] * 299 + rgba[1] * 587 + rgba[2] * 114 < 160000)
+            return;
+        if (!lightPhaserLight())
         {
             // O sinal óptico chega depois do pixel; jogos calibram o contador
             // incluindo esse atraso e o deslocamento horizontal do vídeo.
@@ -348,27 +507,23 @@ namespace R2SEGA8::Core
         }
         // Persiste por parte da linha, como o sensor, para que o Z80 consiga
         // amostrar o pulso entre leituras consecutivas da porta TH.
-        if (light)
-            phaserPulse_ = PhaserPulseDots;
+        phaserPulse_ = PhaserPulseDots;
     }
 
     void SegaVDP::detectSpriteCollision(unsigned x)
     {
-        const bool mode4 = (state_.registers[0] & 0x04) != 0;
-        if (!(state_.registers[1] & 0x40) || (!mode4 && !legacyGraphics()) ||
-            (mode4 && (state_.registers[0] & 0x20) && x < 8))
-            return;
-        if (spriteOverlaps_[x] > 1)
+        if (spriteOverlaps_[x] > 1 && x >= firstVisibleDot_)
             state_.status |= 0x20;
     }
 
     void SegaVDP::runMasterTicks(unsigned count)
     {
-        while (count--)
+        // Cada par de ticks completa um dot. Um tick ímpar só completa
+        // outro dot se já havia meio dot pendente. Evita somar 1 a UINT_MAX.
+        unsigned dots = (count >> 1) + (count & state_.masterPhase);
+        state_.masterPhase ^= count & 1u;
+        while (dots--)
         {
-            state_.masterPhase ^= 1;
-            if (state_.masterPhase)
-                continue;
             if (phaserPulse_)
                 --phaserPulse_;
             if (state_.dot == 0 && state_.line < Height)
@@ -380,9 +535,36 @@ namespace R2SEGA8::Core
                     state_.horizontalScroll = state_.registers[8];
                 if (state_.line == 0)
                     state_.verticalScroll = state_.registers[9];
+                prepareBackgroundLine();
+                if (state_.registers[0] & 4)
+                {
+                    // A primeira célula vem da margem anterior, antes das buscas da coluna 1.
+                    fetchTile(0, 0);
+                    fetchTile(0, 4);
+                    fetchTile(0, 6);
+                    if (!spriteSelectionValid_)
+                        std::memcpy(state_.spriteY.data(), &state_.vram[(state_.registers[5] & 0x7e) << 7], 16);
+                }
                 if (!spriteSelectionValid_)
                     selectSprites(state_.line); // Inicialização antes da primeira linha emulada.
                 prepareSprites();
+            }
+            if (state_.dot == Width)
+                selectSprites((state_.line + 1) % linesPerFrame());
+            if (!(state_.dot & 1) && (state_.registers[0] & 4))
+            {
+                if (state_.line < Height || state_.line + 1u == linesPerFrame() ||
+                    (state_.line + 2u == linesPerFrame() && state_.dot >= 318))
+                    clockMode4();
+                else if (state_.accessPending)
+                    serviceVRAM();
+            }
+            // Com scroll fino a trava vertical pode dividir a última célula móvel.
+            if (state_.dot == 192 && state_.line < Height && (state_.registers[0] & 0x84) == 0x84 && (scrollX_ & 7))
+            {
+                fetchTile(23, 0, true);
+                fetchTile(23, 4);
+                fetchTile(23, 6);
             }
             if (state_.line < Height && state_.dot < Width)
                 drawPixel();
@@ -391,9 +573,6 @@ namespace R2SEGA8::Core
             const unsigned collisionDelay = model_ == Model::MasterSystem ? 10 : 0;
             if (state_.line < Height && state_.dot >= collisionDelay && state_.dot < Width + collisionDelay)
                 detectSpriteCollision(state_.dot - collisionDelay);
-            if (state_.dot == Width)
-                // A busca é aproximada ao fim da linha; o hardware a distribui pela linha.
-                selectSprites((state_.line + 1) % linesPerFrame());
             // O raster usa a origem do pixel ativo. Os instantes do Master System
             // foram comparados às leituras do SMS VDP Test.
             if (state_.dot == HBlankEventDot)
@@ -470,12 +649,37 @@ namespace R2SEGA8::Core
         state_.address = (state_.address + 1) & 0x3fff;
     }
 
+    void SegaVDP::requestVRAM(bool write, std::uint8_t data)
+    {
+        // Um único pedido. O ponteiro da porta avança ao emitir o acesso.
+        // Antes do primeiro tick a inicialização direta não disputa o barramento.
+        state_.accessAddress = state_.address;
+        state_.accessData = data;
+        state_.accessWrite = write;
+        state_.accessPending = true;
+        incrementAddress();
+        if (!(state_.registers[0] & 4) || !(state_.registers[1] & 0x40) || state_.line >= Height ||
+            (!state_.completedFrames && !state_.line && !state_.dot && !state_.masterPhase))
+            serviceVRAM();
+    }
+
+    void SegaVDP::serviceVRAM()
+    {
+        if (state_.accessWrite)
+        {
+            state_.vram[state_.accessAddress] = state_.accessData;
+            updatePattern(state_.accessAddress, state_.accessData);
+        }
+        else
+            state_.readBuffer = state_.vram[state_.accessAddress];
+        state_.accessPending = false;
+    }
+
     std::uint8_t SegaVDP::readData()
     {
         state_.secondControlByte = false;
         const auto result = state_.readBuffer;
-        state_.readBuffer = state_.vram[state_.address];
-        incrementAddress();
+        requestVRAM(false);
         return result;
     }
 
@@ -492,12 +696,21 @@ namespace R2SEGA8::Core
             {
                 gameGearCram_[address - 1] = gameGearCramLatch_;
                 gameGearCram_[address] = value & 0x0f;
+                updateColor(address >> 1);
             }
         }
         else if (state_.code == 3)
-            state_.cram[state_.address & 0x1f] = value & 0x3f;
+        {
+            const unsigned index = state_.address & 0x1f;
+            state_.cram[index] = value & 0x3f;
+            updateColor(index);
+        }
         else
-            state_.vram[state_.address] = value;
+        {
+            state_.readBuffer = value;
+            requestVRAM(true, value);
+            return;
+        }
         state_.readBuffer = value;
         incrementAddress();
     }
@@ -525,14 +738,22 @@ namespace R2SEGA8::Core
         state_.code = value >> 6;
         if (state_.code == 0)
         {
-            state_.readBuffer = state_.vram[state_.address];
-            incrementAddress();
+            requestVRAM(false);
         }
         else if (state_.code == 2)
         {
             const bool wasLegacyGraphics = legacyGraphics();
             const auto oldR1 = state_.registers[1];
-            state_.registers[value & 0x0f] = static_cast<std::uint8_t>(state_.address);
+            const unsigned index = value & 0x0f;
+            state_.registers[index] = static_cast<std::uint8_t>(state_.address);
+            if (index <= 1)
+                updateDisplayMode();
+            if (state_.accessPending && (!(state_.registers[0] & 4) || !(state_.registers[1] & 0x40)))
+                serviceVRAM();
+            if (index == 0 || index == 2)
+                prepareBackgroundLine();
+            if (index == 3 || index == 4)
+                updateTableMasks();
             if (!(state_.registers[0] & 4) || (state_.registers[1] & 3))
             {
                 blankStart_ = Height;
@@ -549,6 +770,7 @@ namespace R2SEGA8::Core
             }
             if (wasLegacyGraphics != legacyGraphics())
             {
+                state_.spritesFetched = false;
                 // A seleção anterior pertence a outra organização da tabela de sprites.
                 selectedSpriteCount_ = spriteCount_ = hardwareSpriteCount_ = 0;
                 selectedSpriteOverflow_ = spriteSelectionValid_ = false;
