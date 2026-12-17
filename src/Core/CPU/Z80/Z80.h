@@ -52,13 +52,13 @@ namespace R2SEGA8::Core
         void setState(const State &state);
 
         // Define o nível da interrupção mascarável, amostrada entre instruções.
-        void setIRQ(bool asserted);
+        void setIRQ(bool asserted) { s_.irq = irqLine_ = asserted; }
 
         // Define NMI e retém sua borda de ativação até o reconhecimento.
         void setNMI(bool asserted);
 
         // Mantém a transferência atual em espera enquanto WAIT estiver ativo.
-        void setWAIT(bool asserted);
+        void setWAIT(bool asserted) { s_.wait = waitLine_ = asserted; }
 
         // Solicita cessão do barramento ao final do ciclo de máquina atual.
         void setBusRequest(bool asserted);
