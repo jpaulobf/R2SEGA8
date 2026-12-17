@@ -2,7 +2,35 @@
 
 15 de dezembro de 2026 · versão 0.6.2 · [revisão 108680b](https://github.com/jpaulobf/R2SEGA8/tree/108680bad3bb80febd1d2c4f99e7840d8035f73c)
 
-## 1. Resumo executivo
+## Rodada P1 de 17 de dezembro de 2026
+
+Base local `ced7348` com as otimizações de vídeo e o benchmark já presentes no workspace. Em Windows Release, **101/101** testes completos e **86/86** sem GUI, sem skips. Os **55/55** diagnósticos da ROM SMS fazem parte de ambas as contagens. O trace do caso 46 manteve as 512 variantes de SAT sem divergências.
+
+| Item | Resultado | Limite da conclusão |
+|---|---|---|
+| EST-02 | Corrigido nas três placas. Seis rejeições com checksum válido preservaram estado, execução e PCM. A sonda da seção 7 agora termina com `ciclos=0`. | O teste mede a API e a fila de amostras do núcleo. |
+| VDP-02 | O Mode 4 captura mapa e pares de planos em fases distintas. A sonda retorna oito zeros no primeiro tile. A porta de VRAM aguarda um slot durante a imagem ativa. | A primeira célula, a divisão em X=192, o apagamento e a contenção de pedidos sucessivos ainda são aproximações. |
+| VDP-03 | O VDP amostra Y em pares e separa X/nome e planos dos oito sprites físicos. Há regressões para leitura posterior da SAT, oitavo/nono sprites, overflow, colisão e restauração entre os planos. | A seleção final ocorre no dot 256. Os sprites extras seguem um caminho visual. |
+| TMS-01 | Explicada a latência máxima de 73 ticks do modelo. As três lacunas de borda explicam os 69 excessos em 684 fases iniciais de leitura e escrita. | **Aberto para medição física.** A tabela nominal não resolve o conflito. Os slots foram preservados. |
+| CPU-01 | Doze combinações de IN antes, na borda e depois do latch com EI/HALT, Pause e replay em NTSC/PAL a 100% e 125%. | Teste de integração do modelo atual. Sem alteração na CPU ou certificação da borda elétrica. |
+
+O mapa do [Mesen](https://github.com/SourMesen/Mesen2/blob/master/Core/SMS/SmsVdp.cpp) orientou as fases do Mode 4. A [análise do openMSX](https://openmsx.org/vdp-vram-timing/vdp-timing-2.html) registra a incerteza do Multicolor na borda. As ROMs próprias de 15 T e 27 T mediram 440/456 e 456/456 bytes no emulador. [Instruções de geração, interpretação e limites](docs/Building.md#diagnóstico-multicolor-do-sg-1000).
+
+**Estados atuais** — SMS v5, GG v2 e SG-1000 v1. O SMS e o GG precisam armazenar os dados parcialmente buscados e o acesso pendente. Os formatos antigos dessas duas placas são rejeitados. Nenhum arquivo de save foi apagado.
+
+### Custo observado
+
+Medianas do `core_benchmark` em ms por quadro, na mesma máquina, antes e depois das mudanças. São cenas sintéticas. Não houve medição de jogos comerciais.
+
+| Sistema | VDP antes → depois | Placa antes → depois | Restauração atual |
+|---|---:|---:|---:|
+| SMS | 0,342 → 0,378 | 1,494 → 1,603 | 0,366 ms |
+| GG | 0,353 → 0,368 | 1,465 → 1,564 | 0,363 ms |
+| SG-1000 | 0,682 → 0,673 | 2,062 → 2,080 | 0,380 ms |
+
+Os hashes finais de imagem e PCM ficaram iguais nas três cenas. A serialização mudou os hashes de estado do SMS e GG. A última coluna é a média de 200 chamadas a `loadState` da mesma placa com uma ROM de 32 KiB zerada e um snapshot no ciclo 450, sem disco nem interface. A maior oportunidade de desempenho está nas buscas adicionais do Mode 4.
+
+## 1. Resumo executivo da auditoria original
 
 > **Atualização posterior à auditoria.** Os dois P0 foram tratados. VDP-01 passou com um modelo empírico de reativação da tela no SMS1. As 512 variações da SAT reproduziram as faixas usadas para formular o modelo. EST-01 foi corrigido no formato SMS v4. A suíte sem GUI passou em **85/85**, incluindo **55/55** diagnósticos. [Detalhes e limites](docs/Building.md#reativação-da-tela-no-sms1). Os resultados e as prioridades a seguir registram a linha de base de 108680b.
 
@@ -106,7 +134,7 @@ Com os mesmos controles e a mesma ROM, um estado salvo durante um pulso devolveu
 
 [SegaVDP::snapshot e restore](src/Core/VDP/SegaVDP/SegaVDP.cpp#L15) não preservam `phaserPulse_`, `phaserLight_`, `phaserLatchPending_` e `phaserLatch_`. O [estado SMS v2](src/Core/Systems/MasterSystem/MasterSystem.cpp#L31) já guarda o contador horizontal capturado pela placa. O pulso óptico em curso é outro estado. A omissão também permite que a placa reutilizada conserve um pulso posterior ao instante carregado, hipótese inversa a testar.
 
-**Correção verificada.** O SMS aceita somente v4. O vídeo guarda o tempo restante e a captura pendente, preservando a entrada ao vivo. A sonda agora imprime `TH 0 0 iguais=1` e `TH rewind 0`. Os testes comparam $DD e $7F ciclo a ciclo em NTSC e PAL, inclusive ao voltar de um pulso ativo para um estado escuro. EST-02 segue independente e em aberto.
+**Correção verificada.** Desde a v4, o vídeo guarda o tempo restante e a captura pendente, preservando a entrada ao vivo. A sonda agora imprime `TH 0 0 iguais=1` e `TH rewind 0`. Os testes comparam $DD e $7F ciclo a ciclo em NTSC e PAL, inclusive ao voltar de um pulso ativo para um estado escuro.
 
 ### EST-02 — Erro tardio pode deixar a placa parcialmente restaurada [P1, confirmado na API SMS]
 

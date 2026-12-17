@@ -41,6 +41,46 @@ ctest --test-dir build-core -C Debug --output-on-failure
 Use pastas de build distintas para configurações com e sem interface, ou
 para compiladores diferentes.
 
+## Benchmark do Master System, Game Gear e SG-1000
+
+O alvo opcional `core_benchmark` usa uma ROM gerada em memória e cenas
+sintéticas em Mode 4 (Master System e Game Gear) e Graphics II (SG-1000).
+No SG-1000, os sprites têm tamanho de 16×16 e ampliação de 2×. A carga
+da VRAM respeita os slots do TMS9918 e ocorre antes da medição.
+Para medir em Release com Ninja, execute na raiz do projeto
+
+```sh
+cmake -S . -B build-release -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build-release --target core_benchmark
+./build-release/core_benchmark
+```
+
+No Windows, o executável tem extensão `.exe`. A primeira medida usa o VDP
+isolado com três ticks por chamada. A segunda inclui a Z80, a placa e a
+coleta do áudio, sem apresentação gráfica. Cada medida descarta 30 quadros
+de aquecimento e informa a mediana de nove blocos de 30 quadros em ms/quadro.
+
+Para medir o SN76489 isoladamente, execute `./build-release/core_benchmark --psg`.
+Cada quadro sintético usa 59.736 clocks, três tons e ruído branco sincronizado
+com o terceiro tom. A saída é de 48 kHz, em mono no Master System e SG-1000
+e em estéreo no Game Gear. O hash cobre o último bloco PCM. A medição do
+core completo também exercita escritas frequentes na porta do PSG.
+
+Para comparar a sincronização das três placas, execute
+`./build-release/core_benchmark --clocks`. O teste mede o core com a Z80
+a 100%, 137% e 200%, mantendo a duração de cada quadro em ciclos da placa.
+Compare apenas execuções do mesmo sistema e percentual. A ROM sintética
+escreve no PSG conforme a Z80 avança, por isso o áudio e o estado podem
+mudar entre velocidades.
+
+Compare as versões na mesma máquina e com o mesmo compilador, alternando
+a ordem de execução. Confira os hashes da imagem RGBA final do VDP, do
+estado final da placa e do último bloco PCM antes de comparar os tempos.
+O teste `sega_vdp_tests` também compara avanços em blocos com chamadas de
+um tick em Master System NTSC, PAL e Game Gear. No SG-1000, o teste
+`tms9918_snapshot_audit_tests` compara os quatro modos gráficos com e
+sem a opção de sprites ilimitados.
+
 ## Validação adicional da CPU
 
 Os testes locais são executados pelo CTest. Os vetores SingleStepTests e
@@ -201,9 +241,10 @@ depois variando a fase da escrita em `R1`, com a revisão do VDP identificada.
 
 ### Estados do Master System e Light Phaser
 
-O Master System grava e aceita somente a versão 4. Estados anteriores são
-rejeitados antes de aplicar os componentes. Os formatos do SG-1000 e do
-Game Gear permanecem inalterados.
+O Master System grava e aceita somente a versão 5 e o Game Gear somente a
+versão 2. O SG-1000 permanece na versão 1. Os estados anteriores do SMS e
+GG não contêm os dados das buscas em andamento. Arquivos incompatíveis
+são rejeitados antes de aplicar os componentes.
 
 O bloco de vídeo do SMS inclui o início do apagamento, a colisão pendente,
 a duração restante do pulso óptico (0 a 64 dots), o valor capturado pelo
@@ -215,3 +256,65 @@ Em `master_system_state_tests`, um fundo branco com mira em (2, 0) ilumina
 o sensor até x=7. TH volta ao nível alto no ciclo 48, inclusive ao restaurar
 durante o pulso. O teste compara $DD e $7F em NTSC e PAL. Em `sega_vdp_tests`,
 uma captura ainda pendente é entregue uma única vez após a restauração.
+
+### Integridade da restauração
+
+`state_atomicity_tests` introduz um dot inválido no vídeo e uma taxa de
+amostragem inválida no PSG, em ensaios separados com checksum recalculado
+nos três sistemas. A restauração só começa após validar vídeo e som. A CPU
+valida seus dados antes de alterar os registradores. Cada rejeição deve
+preservar o estado serializado e produzir o mesmo PCM e estado de uma
+placa de controle após mais 4.096 ciclos.
+
+### Temporização do Mode 4
+
+O mapa de acessos usa como referência de software o [VDP do Mesen](https://github.com/SourMesen/Mesen2/blob/master/Core/SMS/SmsVdp.cpp).
+O dot zero do R2SEGA8 corresponde ao primeiro pixel ativo. A busca do fundo
+começa oito dots antes da célula, com mapa na fase 0 e pares de planos nas
+fases 4 e 6. A CRAM continua sendo consultada por pixel. A primeira célula
+é carregada em conjunto no dot zero e o limite da trava vertical em X=192
+pode recarregar uma célula dividida pelo scroll fino.
+
+O VDP amostra os Y da SAT em pares, começando pelos primeiros 16 na margem
+anterior. A seleção é consolidada no dot 256. Os oito sprites físicos têm
+buscas separadas de X/nome e planos nos intervalos 256–278 e 290–312.
+Os extras visuais continuam fora dos slots físicos. O estado inclui as
+buscas parciais e o pedido da CPU. Um novo pedido de VRAM substitui o
+pendente. A inicialização antes do primeiro tick, o apagamento, os modos
+legados e a escrita da CRAM mantêm acesso imediato. Essas escolhas ainda
+precisam de comparação temporal com hardware.
+
+`sega_vdp_tests` verifica as janelas de VRAM, a troca do buffer de leitura,
+os pixels já buscados e o replay entre pares de planos. `master_system_input_tests`
+alinha uma instrução IN com a borda de VBlank em NTSC e PAL, a 100% e 125%,
+e compara a continuação com EI/HALT, Pause e restauração antes da leitura.
+
+### Diagnóstico Multicolor do SG-1000
+
+Para gerar as duas ROMs de 16 KiB, execute a partir da raiz do projeto.
+
+```powershell
+cmake --build build --target sg1000_vdp_tests
+./build/sg1000_vdp_tests.exe build/p1-roms
+```
+
+Cada ROM inicializa a VRAM de teste, espera VBlank e emite 228 pares de
+escritas. O intervalo entre pares é 46 T. Os períodos de 61 e 73 T passam
+por todas as fases de uma linha NTSC de 228 T. A ROM lê os 456 bytes para
+$C000–$C1C7 e termina em HALT. Verde indica que a última posição recebeu
+$A5 e vermelho indica que ela ficou por preencher.
+
+| ROM | Entre escritas do par | Previsão no R2SEGA8 | Cor |
+|---|---:|---:|---|
+| `multicolor-15t.sg` | 15 T | 440/456 | Vermelho |
+| `multicolor-27t.sg` | 27 T | 456/456 | Verde |
+
+A [reconstrução do openMSX](https://openmsx.org/vdp-vram-timing/vdp-timing-2.html)
+e os tempos nominais da TI divergem na borda horizontal. Na varredura de
+684 fases iniciais, 69 excedem 38 ticks e 48 excedem 45 ticks. A contagem
+de 169 em 1.368 pedidos de [TMS9918Audit.md](TMS9918Audit.md) também inclui
+a segunda escrita logo após cada conclusão. O mapa atual prevê lacunas em
+7–29, 35–55 e 311–341 nos ciclos do diagrama. As ROMs verificam a previsão
+do modelo. Para decidir entre as interpretações, registrar o resultado das
+duas ROMs no mesmo SG-1000 NTSC, incluindo a revisão do chip. Se ambas
+forem verdes, investigar primeiro a arbitragem na borda.
