@@ -20,7 +20,6 @@
 #include <string>
 #include <thread>
 #include <set>
-#include <cmath>
 #include <utility>
 
 namespace
@@ -484,9 +483,7 @@ int R2SEGA8::Systems::Engine::run()
                         }
                         else
                         {
-                            const unsigned multiplier = executionSettings.cpuOverclockEnabled ? static_cast<unsigned>(std::lround(std::clamp(executionSettings.cpuMultiplier, 1.0f, 2.0f) * 100)) : 100;
-                            const auto phase = ((board->cpu().state().cycles % multiplier) * 100) % multiplier;
-                            const auto cycles = (static_cast<std::uint64_t>(board->cyclesPerFrame()) * multiplier + 99 - phase) / 100;
+                            const auto cycles = board->cpuCyclesFor(board->cyclesPerFrame());
                             for (std::uint64_t i = 0; i < cycles; ++i)
                             {
                                 auto &cpu = board->cpu();
