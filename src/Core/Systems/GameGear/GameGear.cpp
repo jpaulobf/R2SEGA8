@@ -11,7 +11,7 @@ namespace R2SEGA8::Core
     {
         std::vector<std::uint8_t> data;
         StateArchive ar(data);
-        std::uint32_t magic = 0x31534747, version = 1;
+        std::uint32_t magic = 0x31534747, version = 2;
         std::uint64_t hash = Common::fnv1a64(cartridge_.rom()), size = cartridge_.rom().size();
         bool hasCartRam = !cartridge_.ram().empty();
         auto cpuState = cpu().snapshot();
@@ -48,7 +48,7 @@ namespace R2SEGA8::Core
         std::uint64_t hash = 0, size = 0;
         bool hasCartRam = false;
         ar(magic, version, hash, size, hasCartRam);
-        if (magic != 0x31534747 || version != 1 || hash != Common::fnv1a64(cartridge_.rom()) ||
+        if (magic != 0x31534747 || version != 2 || hash != Common::fnv1a64(cartridge_.rom()) ||
             size != cartridge_.rom().size())
             throw std::runtime_error("Save state is incompatible with this system or ROM.");
         auto cpuState = cpu().snapshot();
@@ -67,7 +67,9 @@ namespace R2SEGA8::Core
         ar.finish();
         if ((mapper & 0x08) && !hasCartRam)
             throw std::runtime_error("Invalid save state cartridge RAM.");
-        // Na carga pelo menu a Engine restaura uma placa temporária antes de publicá-la.
+        // A CPU já valida antes de alterar seus registradores.
+        vdp_.validateSnapshot(*video);
+        psg_.validateSnapshot(audio);
         cpu().restore(cpuState);
         vdp_.restore(*video);
         psg_.restore(audio);

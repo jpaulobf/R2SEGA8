@@ -7,7 +7,7 @@
 
 namespace R2SEGA8::Core
 {
-    static constexpr std::uint32_t MasterSystemStateVersion = 4;
+    static constexpr std::uint32_t MasterSystemStateVersion = 5;
 
     std::vector<std::uint8_t> MasterSystem::saveState() const
     {
@@ -73,6 +73,9 @@ namespace R2SEGA8::Core
         ar.finish();
         if ((mapper & 0x08) && !hasCartRam)
             throw std::runtime_error("Invalid save state cartridge RAM.");
+        // A CPU já valida antes de alterar seus registradores.
+        vdp_.validateSnapshot(*video);
+        psg_.validateSnapshot(audio);
         cpu().restore(cpuState);
         vdp_.restore(*video);
         psg_.restore(audio);
