@@ -148,6 +148,57 @@ namespace
               "Acknowledging VBlank before INT must leave the Z80 in its original HALT");
     }
 
+    // O último T-state de IN amostra a porta antes de avançar o VDP.
+    // Alinhar a instrução por código da ROM, sem ajustar o PC ou o raster.
+    void statusReadEdges()
+    {
+        constexpr unsigned status = (Core::SegaVDP::Height * 684 + 318 * 2) / 3;
+        for (bool pal : {false, true})
+            for (unsigned speed : {100u, 125u})
+                for (int delta : {-1, 0, 1})
+                {
+                    const unsigned sample = (status * speed + 99) / 100 + delta;
+                    std::vector<std::uint8_t> rom(0x8000);
+                    rom[0] = 0xc3;
+                    rom[1] = 0x80;                // JP 0080
+                    rom[0x38] = rom[0x66] = 0x76; // HALT nas duas rotinas
+                    unsigned pc = 0x80;
+                    unsigned delay = sample - 10 - 10; // JP e os dez ciclos anteriores à leitura.
+                    while (delay % 4)
+                    {
+                        rom[pc++] = 0x06; // LD B,0, sete ciclos
+                        ++pc;
+                        delay -= 7;
+                    }
+                    pc += delay / 4;
+                    const std::uint8_t code[] = {0xdb, 0xbf, 0xed, 0x56, 0xfb, 0x76}; // IN, IM 1, EI, HALT
+                    std::copy(std::begin(code), std::end(code), rom.begin() + pc);
+                    auto board = std::make_unique<Core::MasterSystem>(
+                        Core::Cartridge("edge.sms", std::move(rom), "edge.sms"), pal);
+                    board->setCPUOverclock(true, speed / 100.0f);
+                    board->output(0xbf, 0x20);
+                    board->output(0xbf, 0x81);
+                    auto &cpu = board->cpu();
+                    cpu.runCycles(sample);
+                    const auto saved = board->saveState();
+                    cpu.tick();
+                    check(cpu.instructionBoundary() && (cpu.state().a & 0x80) == (delta < 0 ? 0 : 0x80),
+                          "IN must sample VBlank on the correct T-state");
+                    cpu.runCycles(64);
+                    check(cpu.state().halted && cpu.state().pc == (delta < 0 ? 0x39 : pc + sizeof code),
+                          "Only an early status read should leave INT for EI/HALT");
+                    const auto continuous = board->saveState();
+                    board->loadState(saved);
+                    for (int i = 0; i < 65; ++i)
+                        cpu.tick();
+                    check(board->saveState() == continuous, "IN/INT replay diverged across tick sizes");
+                    board->loadState(saved);
+                    board->setButtons(0, mask(Button::Start));
+                    cpu.runCycles(64);
+                    check(cpu.state().halted && cpu.state().pc == 0x67, "Pause NMI lost at the VBlank edge");
+                }
+    }
+
     void lightPhaser(const std::filesystem::path &path)
     {
         auto board = std::make_unique<Core::MasterSystem>(::R2SEGA8::Tests::loadCartridge(path));
@@ -318,6 +369,7 @@ int main()
         controls(fixture.path);
         horizontalLatch(fixture.path);
         frameInterrupt();
+        statusReadEdges();
         lightPhaser(fixture.path);
         audio(fixture.path);
         videoStartup(fixture.path);

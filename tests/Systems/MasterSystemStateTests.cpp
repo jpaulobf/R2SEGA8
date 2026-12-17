@@ -104,7 +104,7 @@ int main()
             original->runCycles(61321);
             const auto saved = original->saveState();
             const auto beforeLoad = restored->saveState();
-            for (unsigned version : {1u, 2u, 3u, 5u})
+            for (unsigned version : {1u, 2u, 3u, 4u, 6u})
             {
                 auto incompatible = saved;
                 incompatible[4] = static_cast<std::uint8_t>(version);
@@ -118,7 +118,7 @@ int main()
                 {
                     refused = true;
                 }
-                check(refused && restored->saveState() == beforeLoad, "Only SMS v4 should load");
+                check(refused && restored->saveState() == beforeLoad, "Only SMS v5 should load");
             }
             restored->loadState(saved);
             check(restored->saveState() == saved, "State must round-trip with cartridge RAM and mapper");

@@ -2,6 +2,8 @@
 #include "Common/RomFile.h"
 #include "Systems/BoardFactory.h"
 #include "Core/Systems/MasterSystem/MasterSystem.h"
+#include "Core/Systems/GameGear/GameGear.h"
+#include "Core/Systems/SG1000/SG1000.h"
 #include <algorithm>
 #include <chrono>
 #include <fstream>
@@ -30,6 +32,48 @@ namespace
             rejected = true;
         }
         check(rejected, message);
+    }
+
+    template <class System>
+    void checkPeripheralClock(const std::filesystem::path &path)
+    {
+        auto board = std::make_unique<System>(R2SEGA8::Tests::loadCartridge(path));
+        auto &cpu = board->cpu();
+        auto verifyTicks = [&](unsigned percent, unsigned ticks)
+        {
+            for (unsigned i = 0; i < ticks; ++i)
+            {
+                const auto &vdp = board->vdp().state();
+                const unsigned before = vdp.dot * 2 + vdp.masterPhase;
+                cpu.tick();
+                const auto phase = ((cpu.state().cycles % percent) * 100) % percent;
+                const unsigned expected = (before + (phase < 100 ? 3 : 0)) % 684;
+                check(vdp.dot * 2u + vdp.masterPhase == expected, "Peripheral clock drift at Z80 T-state");
+            }
+        };
+        for (unsigned percent = 100; percent <= 200; ++percent)
+        {
+            board->setCPUOverclock(true, percent / 100.0f);
+            verifyTicks(percent, 2 * percent + 1);
+            const auto before = cpu.state().cycles;
+            const auto phase = ((before % percent) * 100) % percent;
+            const auto ticks = (37 * percent + 99 - phase) / 100;
+            check(board->cpuCyclesFor(37) == ticks, "Debugger cycle budget mismatch");
+            board->runCycles(37);
+            check(cpu.state().cycles == before + ticks, "Board cycle budget mismatch");
+        }
+        board->setCPUOverclock(true, 1.37f);
+        verifyTicks(137, 29);
+        const auto saved = board->saveState();
+        verifyTicks(137, 201);
+        const auto expected = board->saveState();
+        board->loadState(saved);
+        verifyTicks(137, 201);
+        check(board->saveState() == expected, "Peripheral clock diverged after rewind");
+        cpu.reset();
+        verifyTicks(137, 301);
+        board->setCPUOverclock(false, 1.37f);
+        verifyTicks(100, 301);
     }
 
     // Cria arquivos de teste isolados e remove somente os recursos criados pela instância.
@@ -166,6 +210,9 @@ int main()
                           { return value == 0; }),
               "RAM initialization");
         const auto smsProgram = fixtures.write("cpu.sms", {0x31, 0x00, 0xe0, 0x3e, 0x42, 0x32, 0x05, 0xc0, 0x76});
+        checkPeripheralClock<Core::MasterSystem>(smsProgram);
+        checkPeripheralClock<Core::GameGear>(fixtures.write("clock.gg", {0x76}));
+        checkPeripheralClock<Core::SG1000>(cpuProgram);
         auto sms = Systems::createBoard(SystemType::MasterSystem, ::R2SEGA8::Tests::loadCartridge(smsProgram));
         check(sms->hasMemoryMap() && sms->cyclesPerFrame() == 59736 && sms->clockFrequency() == 3579545, "SMS mapping or scheduling");
         const auto europeanPath = fixtures.write("fixture (Europe).sms", std::vector<std::uint8_t>(0x8000));

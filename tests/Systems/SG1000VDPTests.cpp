@@ -290,6 +290,98 @@ namespace
             }
     }
 
+    // Multicolor: 228 pares percorrem todas as fases de uma linha NTSC.
+    // O intervalo entre pares é 46 T (LD A,n, sete NOP e OUT), de modo que
+    // os períodos 61 e 73 T são ambos coprimos com os 228 T da linha.
+    std::vector<Byte> multicolorROM(bool slow)
+    {
+        std::vector<Byte> rom(0x4000);
+        std::size_t pc = 0;
+        auto emit = [&](std::initializer_list<Byte> bytes)
+        {
+            for (auto byte : bytes)
+                rom.at(pc++) = byte;
+        };
+        auto control = [&](Byte lo, Byte hi)
+        { emit({0x3e, lo, 0xd3, 0xbf, 0x3e, hi, 0xd3, 0xbf}); };
+        emit({0xf3, 0x31, 0, 0xc4, 0xc3, 0x80, 0}); // DI, SP, JP
+        rom[0x66] = 0xed;
+        rom[0x67] = 0x45;
+        pc = 0x80;
+        control(0x80, 0x81);
+        control(0, 0x80);
+        control(6, 0x82);
+        control(0, 0x83);
+        control(0, 0x84);
+        control(0x7f, 0x85);
+        control(0, 0x86);
+        control(4, 0x87);
+        control(0x80, 0x7f);
+        emit({0x3e, 0xd0, 0xd3, 0xbe}); // Fim da SAT.
+        pc += 8;
+        control(0, 0x78);
+        emit({0xaf});
+        for (unsigned i = 0; i < 456; ++i)
+            emit({0xd3, 0xbe, 0, 0, 0, 0});
+        control(0xc8, 0x81);
+        // Limpa status, espera VBlank e atravessa as 70 linhas restantes.
+        emit({0xdb, 0xbf, 0xdb, 0xbf, 0xe6, 0x80, 0x28, 0xfa});
+        pc += 4050;
+        control(0, 0x78);
+        for (unsigned i = 0; i < 228; ++i)
+        {
+            emit({0x3e, 0xa5});
+            pc += 7;
+            emit({0xd3, 0xbe});
+            pc += slow ? 4 : 1;
+            emit({0xd3, 0xbe});
+        }
+        pc += 8;
+        control(0x88, 0x81); // Apaga a tela antes de conferir os dados.
+        control(0, 0x38);
+        pc += 8;
+        emit({0x21, 0, 0xc0});
+        for (int i = 0; i < 2; ++i)
+            emit({0x06, 228, 0xdb, 0xbe, 0x77, 0x23, 0, 0, 0x10, 0xf8});
+        // O último byte é A5 se o ponteiro avançou para todos os pedidos.
+        emit({0xfe, 0xa5, 0x3e, 2, 0x28, 2, 0x3e, 6, 0xd3, 0xbf, 0x3e, 0x87, 0xd3, 0xbf, 0x76});
+        return rom;
+    }
+
+    void multicolorPacing(const char *directory)
+    {
+        for (bool slow : {false, true})
+        {
+            const auto rom = multicolorROM(slow);
+            Fixture fixture(rom);
+            auto board = std::make_unique<Board>(R2SEGA8::Tests::loadCartridge(fixture.path));
+            board->runCycles(3 * board->cyclesPerFrame());
+            check(board->cpu().state().halted, "Multicolor probe did not halt");
+            unsigned stored = 0;
+            for (unsigned i = 0; i < 456; ++i)
+            {
+                const auto value = board->readMemory(0xc000 + i);
+                check(value == board->vdp().state().vram[0x3800 + i], "Multicolor readback mismatch");
+                if (value == 0xa5)
+                    ++stored;
+            }
+            std::cout << "Multicolor " << (slow ? 27 : 15) << " T: " << stored << "/456 bytes\n";
+            // Em 45 ticks, as lacunas de 44, 40 e 60 ticks perdem 12+8+28
+            // fases do cristal. O Z80 percorre uma a cada três, perdendo 16.
+            check(stored == (slow ? 456u : 440u), "Unexpected Multicolor transfer count");
+            check(board->vdp().state().registers[7] == (slow ? 2 : 6), "Wrong Multicolor diagnostic color");
+            if (directory)
+            {
+                std::filesystem::create_directories(directory);
+                std::ofstream out(std::filesystem::u8path(directory) / (slow ? "multicolor-27t.sg" : "multicolor-15t.sg"),
+                                  std::ios::binary);
+                out.write(reinterpret_cast<const char *>(rom.data()), rom.size());
+                out.close();
+                check(bool(out), "Cannot export Multicolor diagnostic");
+            }
+        }
+    }
+
     // Compara uma transferência OTIR rápida demais com uma rotina espaçada, executadas pelo Z80 real.
     void transferPacing()
     {
@@ -549,6 +641,7 @@ int main(int argc, char **argv)
         const auto probe = offscreenProbeROM();
         offscreenProbeStandalone(probe);
         transferPacing();
+        multicolorPacing(argc == 2 ? argv[1] : nullptr);
         rasterColors();
         auto board = std::make_unique<Board>(::R2SEGA8::Tests::loadCartridge(fixture.path));
         validateDemo(*board);
