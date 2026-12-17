@@ -34,6 +34,9 @@ namespace R2SEGA8::Core
 
         // Executa exatamente o orçamento de T-states; exige mapa de memória implementado.
         std::uint64_t runCycles(std::uint64_t budget);
+        
+        // Converte ciclos da placa em T-states, inclusive ao executar com breakpoints.
+        std::uint64_t cpuCyclesFor(std::uint64_t budget) const;
         void setCPUOverclock(bool enabled, float multiplier);
 
         // Retorna zero enquanto a máquina não oferecer um perfil de execução.
@@ -104,7 +107,26 @@ namespace R2SEGA8::Core
         void writeMemory(std::uint16_t address, std::uint8_t value) override;
 
     protected:
-        bool peripheralClockDue() const;
+        bool peripheralClockDue()
+        {
+            if (cpuMultiplierPercent_ == 100)
+                return true;
+            const auto cycle = cpu_.state().cycles;
+            if (cpuMultiplierPercent_ == 200)
+                return (cycle & 1) == 0;
+            // A Z80 incrementa cycles antes do clock do barramento. Recalcula a
+            // fase após restore, reset ou uma chamada fora da sequência normal.
+            if (cycle == phaseCycle_ + 1 && cycle != 0)
+            {
+                phase_ += 100;
+                if (phase_ >= cpuMultiplierPercent_)
+                    phase_ -= cpuMultiplierPercent_;
+            }
+            else
+                phase_ = clockPhase();
+            phaseCycle_ = cycle;
+            return phase_ < 100;
+        }
         // Recebe o cartucho e aloca ramSize bytes de RAM interna, inicialmente zerados.
         Board(Common::SystemType type, Cartridge cartridge, std::size_t ramSize);
         Cartridge cartridge_;
@@ -114,5 +136,9 @@ namespace R2SEGA8::Core
         Common::SystemType type_;
         Z80 cpu_;
         unsigned cpuMultiplierPercent_ = 100;
+        // Cache derivado do contador da CPU, sem campos adicionais no save state.
+        std::uint64_t phaseCycle_ = 0;
+        unsigned phase_ = 0;
+        unsigned clockPhase() const;
     };
 }

@@ -15,12 +15,15 @@ namespace R2SEGA8::Core
             throw std::logic_error("CPU execution requires an implemented memory map.");
         if (!budget)
             return 0;
-        if (cpuMultiplierPercent_ == 100)
-            return cpu_.runCycles(budget);
-        const auto phase = ((cpu_.state().cycles % cpuMultiplierPercent_) * 100) % cpuMultiplierPercent_;
-        const auto cpuCycles = (budget * cpuMultiplierPercent_ + 99 - phase) / 100;
-        cpu_.runCycles(cpuCycles);
+        cpu_.runCycles(cpuCyclesFor(budget));
         return budget;
+    }
+
+    std::uint64_t Board::cpuCyclesFor(std::uint64_t budget) const
+    {
+        if (cpuMultiplierPercent_ == 100 || !budget)
+            return budget;
+        return (budget * cpuMultiplierPercent_ + 99 - clockPhase()) / 100;
     }
 
     void Board::setCPUOverclock(bool enabled, float multiplier)
@@ -28,12 +31,13 @@ namespace R2SEGA8::Core
         if (!std::isfinite(multiplier))
             multiplier = 1.0f;
         cpuMultiplierPercent_ = enabled ? static_cast<unsigned>(std::lround(std::clamp(multiplier, 1.0f, 2.0f) * 100)) : 100;
+        phaseCycle_ = cpu_.state().cycles;
+        phase_ = clockPhase();
     }
 
-    bool Board::peripheralClockDue() const
+    unsigned Board::clockPhase() const
     {
-        return cpuMultiplierPercent_ == 100 ||
-               ((cpu_.state().cycles % cpuMultiplierPercent_) * 100) % cpuMultiplierPercent_ < 100;
+        return static_cast<unsigned>(((cpu_.state().cycles % cpuMultiplierPercent_) * 100) % cpuMultiplierPercent_);
     }
 
     std::uint8_t Board::input(std::uint16_t) { return 0xff; }
