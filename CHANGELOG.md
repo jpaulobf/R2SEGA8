@@ -2,7 +2,65 @@
 
 Todas as mudanças notáveis do R2SEGA8 são documentadas aqui.
 
-## Em desenvolvimento
+## v0.6.5
+
+### Save states e rewind
+
+- O Master System exige **save states v5** e o Game Gear exige **v2**.
+  Esses formatos preservam as buscas de vídeo em andamento e o acesso
+  pendente à VRAM. O SG-1000 continua usando o formato v1.
+- As três placas validam os componentes antes de aplicar o estado. A rejeição
+  de um arquivo com dados inválidos de vídeo ou áudio preserva a execução
+  atual e o áudio que aguardava reprodução.
+- O Master System preserva o pulso do Light Phaser e a captura do contador
+  horizontal. Ao carregar um slot, a placa recebe a mira e o gatilho atuais
+  antes do primeiro ciclo.
+
+### Vídeo e controles
+
+- No Mode 4 do Master System e Game Gear, o VDP busca o mapa e os dois pares
+  de planos do tile em fases distintas. Durante a imagem ativa, acessos da
+  CPU à VRAM aguardam um slot livre. A paleta continua sendo consultada por
+  pixel, inclusive em mudanças de cor no meio da linha.
+- O VDP lê as posições verticais dos sprites em pares e separa as buscas de
+  posição horizontal, nome e padrões dos oito sprites físicos. A opção de
+  sprites ilimitados mantém os extras fora dos slots físicos.
+- Ajustada a colisão de sprites quando a tela do Master System volta a ser
+  ativada. O modelo reproduz o caso 46 do SMS VDP Test. A primeira célula
+  da linha, a trava de scroll em X=192 e o comportamento durante o apagamento
+  ainda usam aproximações.
+
+### Desempenho e áudio
+
+- Master System e Game Gear calculam os dots completos a partir da fase do
+  clock, reutilizam cores RGBA e máscaras dos registradores e atualizam a
+  decodificação dos padrões ao escrever na VRAM.
+- O TMS9918 do SG-1000 prepara os pixels dos sprites após buscar os padrões
+  da linha. As colisões continuam sendo sinalizadas no dot correspondente,
+  inclusive nas bordas. O avanço do clock respeita a preparação dos pedidos
+  da CPU e os slots de acesso à VRAM.
+- A sincronização da Z80 com os periféricos usa um acumulador de fase no
+  overclock fracionário. A execução normal e o depurador compartilham o
+  cálculo de ciclos. As atualizações de IRQ e WAIT têm menor custo de chamada.
+- O SN76489 evita recalcular a mistura em escritas e transições que mantêm
+  o nível de saída. O Game Gear reutiliza a contribuição por clock de cada
+  lado do estéreo. A integração PCM permanece por clock, com o mesmo filtro
+  de DC e o mesmo atraso de READY.
+
+### Diagnósticos e documentação
+
+- Novo alvo opcional `core_benchmark` para medir vídeo e placa completa.
+  As opções `--clocks` e `--psg` medem a sincronização e o áudio isolado.
+- Ampliados os testes de restauração, temporização de portas, interrupções,
+  Light Phaser, misturador, sprites e equivalência de clocks de 100% a 200%.
+  Os 55 diagnósticos numéricos do SMS VDP Test passaram na ROM documentada.
+- Adicionados o rastreamento do caso 46 e os diagnósticos Multicolor do
+  SG-1000. A arbitragem na borda horizontal ainda precisa de confirmação em
+  hardware. Consulte [os procedimentos e limites](docs/Building.md).
+- Atualizados o logotipo e a documentação do projeto. Criada a estrutura
+  da [lista de compatibilidade](COMPATIBILITY_LIST.md).
+
+## v0.6.1
 
 - A lista de consoles passa a incluir SG-1000, Master System e Game Gear.
   SC-3000 foi removido do seletor e do carregamento de ROMs, incluindo ZIP.
