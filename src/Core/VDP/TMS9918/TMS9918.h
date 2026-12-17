@@ -115,12 +115,13 @@ namespace R2SEGA8::Core
         void writeControl(std::uint8_t value);
 
         // Expõe o nível lógico de INT: VBlank pendente e interrupção habilitada em R1.
-        bool interrupt() const;
+        bool interrupt() const { return (state_.status & 0x80) && (state_.registers[1] & 0x20); }
 
         // Consulta registradores, VRAM e fases sem alterar os latches das portas.
         const State &state() const { return state_; }
 
         // Restaura também o raster e os quadros intermediários; valida fases e endereços.
+        void validateSnapshot(const State &snapshot) const;
         void restore(const State &state);
 
         // Expõe somente o último quadro completo; seus bytes permanecem válidos até o próximo clock/reset.
@@ -145,6 +146,8 @@ namespace R2SEGA8::Core
         // Retém um único pedido da CPU; outro acesso substitui o pedido pendente sem criar uma fila.
         void requestCPUAccess(bool writing, std::uint8_t value);
 
+        void clockDot();
+
         // Executa um slot de VRAM: refresh, background, sprites ou pedido da CPU, sem acessos simultâneos.
         void clockMemory();
 
@@ -165,6 +168,7 @@ namespace R2SEGA8::Core
 
         // Avança seleção e buscas de sprites nos dots reservados do raster.
         void clockSprites();
+        void clockExtraSprite();
 
         // Examina uma posição Y da SAT e retém os índices selecionados para a linha seguinte.
         void evaluateSprite(unsigned index);
@@ -172,8 +176,10 @@ namespace R2SEGA8::Core
         // Executa uma das seis buscas de atributos/padrões, preservando os latches entre dots.
         void fetchSprite(Sprite &sprite, unsigned phase, unsigned targetLine, bool physical = true);
 
-        // Compõe a posição horizontal usando o banco indicado e atualiza a flag de colisão.
-        std::uint8_t spriteColor(const std::array<Sprite, 32> &sprites, unsigned count, int x);
+        // A faixa inclui os sprites deslocados 32 dots à esquerda e ampliados à direita.
+        static constexpr unsigned SpriteMargin = 32;
+        std::array<std::uint8_t, Width + 2 * SpriteMargin> spritePixels_{};
+        void prepareSpritePixels(const std::array<Sprite, 32> &sprites, unsigned count);
 
         // Avança a saída da célula usando bytes e formato latentes, inclusive durante apagamento.
         std::uint8_t backgroundColor();

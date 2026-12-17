@@ -1,12 +1,14 @@
 #include "TMS9918.h"
+#include <cstring>
 #include <stdexcept>
 
 namespace R2SEGA8::Core
 {
     namespace
     {
-        // Aproximação RGB fixa da paleta NTSC; a cor zero revela o backdrop, sem vídeo externo.
-        constexpr std::uint8_t Palette[16][3] = {{0, 0, 0}, {0, 0, 0}, {33, 200, 66}, {94, 220, 120}, {84, 85, 237}, {125, 118, 252}, {212, 82, 77}, {66, 235, 245}, {252, 85, 84}, {255, 121, 120}, {212, 193, 84}, {230, 206, 128}, {33, 176, 59}, {201, 91, 186}, {204, 204, 204}, {255, 255, 255}};
+        // Paleta NTSC em RGBA. A cor zero revela o backdrop, sem vídeo externo.
+        constexpr std::uint8_t Palette[16][4] = {
+            {0, 0, 0, 255}, {0, 0, 0, 255}, {33, 200, 66, 255}, {94, 220, 120, 255}, {84, 85, 237, 255}, {125, 118, 252, 255}, {212, 82, 77, 255}, {66, 235, 245, 255}, {252, 85, 84, 255}, {255, 121, 120, 255}, {212, 193, 84, 255}, {230, 206, 128, 255}, {33, 176, 59, 255}, {201, 91, 186, 255}, {204, 204, 204, 255}, {255, 255, 255, 255}};
     } // namespace
 
     TMS9918::TMS9918()
@@ -34,6 +36,7 @@ namespace R2SEGA8::Core
         state_.evaluatedSprites.fill({});
         state_.nextSprites.fill({});
         state_.sprites.fill({});
+        spritePixels_.fill(0);
         state_.selectedSprites = state_.nextSpriteCount = state_.spriteCount = 0;
         state_.extraFetchIndex = 4;
         state_.extraFetchPhase = 0;
@@ -98,11 +101,6 @@ namespace R2SEGA8::Core
             if (!(value & 0x40))
                 requestCPUAccess(false, 0); // A pré-busca aguarda preparação e um slot livre.
         }
-    }
-
-    bool TMS9918::interrupt() const
-    {
-        return (state_.status & 0x80) && (state_.registers[1] & 0x20);
     }
 
     void TMS9918::requestCPUAccess(bool writing, std::uint8_t value)
@@ -216,9 +214,28 @@ namespace R2SEGA8::Core
         return true;
     }
 
+    void TMS9918::clockExtraSprite()
+    {
+        // A extensão lê um byte por dot para os sprites 5..32 sem ocupar o slot físico.
+        if (!state_.evaluationSpriteUnlimited || state_.extraFetchIndex >= state_.selectedSprites || !spritesEnabled())
+            return;
+        fetchSprite(state_.evaluatedSprites[state_.extraFetchIndex], state_.extraFetchPhase, state_.spriteTargetLine, false);
+        if (++state_.extraFetchPhase == 6)
+        {
+            state_.extraFetchPhase = 0;
+            ++state_.extraFetchIndex;
+        }
+    }
+
     void TMS9918::clockMemory()
     {
         state_.access = Access::None;
+        // Slots físicos caem em dots pares. A extensão de sprites também usa os ímpares.
+        if (state_.dot & 1)
+        {
+            clockExtraSprite();
+            return;
+        }
         const unsigned videoMode = mode(), cycle = (state_.dot + 63) % DotsPerLine;
         const bool enabled = (state_.registers[1] & 0x40) && (videoMode == 0 || videoMode == 1 || videoMode == 2 || videoMode == 4);
         // A margem anterior já busca a primeira célula e os sprites antes da primeira linha visível.
@@ -227,8 +244,6 @@ namespace R2SEGA8::Core
         clockSprites();
         if (state_.access != Access::None)
             return; // Um slot pertence a um único acesso físico, mesmo durante mudanças de modo.
-        if (state_.dot & 1)
-            return;
         if (active && fetchBackground(cycle, videoMode))
             return;
         if (!active && cycle >= 53 && cycle <= 305 && (cycle - 53) % 4 == 0)
@@ -238,7 +253,7 @@ namespace R2SEGA8::Core
             state_.refreshRow = (state_.refreshRow + 1) & 0x7f;
             return;
         }
-        if (!cpuSlot(cycle, videoMode, active) || !state_.cpuAccessPending || state_.cpuAccessDelay)
+        if (!state_.cpuAccessPending || state_.cpuAccessDelay || !cpuSlot(cycle, videoMode, active))
             return;
         if (state_.cpuAccessWrite)
         {
@@ -385,6 +400,8 @@ namespace R2SEGA8::Core
         }
         // Coordenadas do diagrama de temporização convertidas: dot 0 = ciclo 63 (primeiro pixel ativo).
         // A seleção começa na margem anterior, continua durante a imagem e alimenta a linha seguinte.
+        if (dot == DotsPerLine - SpriteMargin)
+            prepareSpritePixels(state_.nextSprites, state_.nextSpriteCount);
         if (dot == 316)
         {
             state_.spriteTargetLine = (state_.line + 2) % LinesPerFrame;
@@ -395,27 +412,17 @@ namespace R2SEGA8::Core
             state_.evaluationSpriteUnlimited = state_.spriteUnlimited;
             state_.spriteEvaluationStopped = state_.spriteTargetLine >= Height;
         }
-        if (dot >= 316 && dot <= 330 && !(dot & 1))
+        if (dot >= 316 && dot <= 330)
             evaluateSprite((dot - 316) / 2);
-        else if (dot <= 240)
+        else if (dot <= 240 && !(dot & 7))
         {
             // Os primeiros oito Y são consecutivos; os demais cedem um slot de cada quatro à CPU.
             const unsigned group = dot / 32, slot = dot % 32;
-            if (slot == 0 || slot == 8 || slot == 16)
+            if (slot != 24)
                 evaluateSprite(8 + group * 3 + slot / 8);
         }
 
-        // Extensão opcional: os sprites 5..32 usam um fetcher lógico separado, um byte por dot.
-        // Ele não ocupa slots físicos adicionais nem modifica a cadência dos quatro sprites originais.
-        if (spritesEnabled() && state_.evaluationSpriteUnlimited && state_.extraFetchIndex < state_.selectedSprites)
-        {
-            fetchSprite(state_.evaluatedSprites[state_.extraFetchIndex], state_.extraFetchPhase, state_.spriteTargetLine, false);
-            if (++state_.extraFetchPhase == 6)
-            {
-                state_.extraFetchPhase = 0;
-                ++state_.extraFetchIndex;
-            }
-        }
+        clockExtraSprite();
 
         const unsigned target = (state_.line + 1) % LinesPerFrame;
         if (dot == 250)
@@ -430,7 +437,7 @@ namespace R2SEGA8::Core
             0, 1, 2, 3, 4, 5, 8, 9, 10, 11, 12, 13,
             16, 17, 255, 255, 255, 255, 255, 18, 19, 20, 21,
             24, 25, 26, 27, 28, 29};
-        if (dot >= 250 && dot <= 306 && !(dot & 1) && spritesEnabled())
+        if (dot >= 250 && dot <= 306 && spritesEnabled())
         {
             const auto slot = FetchSlot[(dot - 250) / 2];
             if (slot != 255 && (slot >> 3) < state_.nextSpriteCount)
@@ -438,30 +445,33 @@ namespace R2SEGA8::Core
         }
     }
 
-    std::uint8_t TMS9918::spriteColor(const std::array<Sprite, 32> &sprites, unsigned count, int x)
+    void TMS9918::prepareSpritePixels(const std::array<Sprite, 32> &sprites, unsigned count)
     {
-        unsigned overlaps = 0;
-        std::uint8_t color = 0;
+        // Os padrões já foram buscados no dot 306. O status só muda ao atingir cada dot.
+        spritePixels_.fill(0);
         for (unsigned index = 0; index < count; ++index)
         {
             const auto &sprite = sprites[index];
             if (!sprite.visible)
                 continue;
-            const int left = sprite.x - ((sprite.attributes & 0x80) ? 32 : 0);
-            const int offset = x - left;
-            if (offset < 0 || offset >= sprite.size * sprite.scale)
-                continue;
-            const unsigned column = static_cast<unsigned>(offset) / sprite.scale;
-            const auto pattern = column < 8 ? sprite.left : sprite.right;
-            if (!(pattern & (0x80 >> (column & 7))))
-                continue;
-            ++overlaps; // A cor transparente participa da colisão, mas não esconde o próximo sprite.
-            if (!color)
-                color = sprite.attributes & 15;
+            const unsigned left = sprite.x + ((sprite.attributes & 0x80) ? 0 : SpriteMargin);
+            for (unsigned column = 0; column < sprite.size; ++column)
+            {
+                const auto pattern = column < 8 ? sprite.left : sprite.right;
+                if (!(pattern & (0x80 >> (column & 7))))
+                    continue;
+                for (unsigned i = 0; i < sprite.scale; ++i)
+                {
+                    auto &pixel = spritePixels_[left + column * sprite.scale + i];
+                    // Bit 4 marca presença mesmo com cor zero. Bit 5 registra a sobreposição.
+                    if (pixel)
+                        pixel |= 0x20;
+                    if (!(pixel & 15))
+                        pixel |= sprite.attributes & 15;
+                    pixel |= 0x10;
+                }
+            }
         }
-        if (overlaps > 1)
-            state_.status |= 0x20;
-        return color;
     }
 
     void TMS9918::drawPixel()
@@ -473,16 +483,14 @@ namespace R2SEGA8::Core
             color = backdrop;
         if (spritesEnabled())
         {
-            const auto sprite = spriteColor(state_.sprites, state_.spriteCount, state_.dot);
-            if (sprite && renderSprites_)
-                color = sprite;
+            const auto sprite = spritePixels_[SpriteMargin + state_.dot];
+            state_.status |= sprite & 0x20;
+            if ((sprite & 15) && renderSprites_)
+                color = sprite & 15;
         }
         auto &image = state_.images[state_.drawingImage];
         const unsigned offset = (state_.line * Width + state_.dot) * 4;
-        image[offset] = Palette[color][0];
-        image[offset + 1] = Palette[color][1];
-        image[offset + 2] = Palette[color][2];
-        image[offset + 3] = 255;
+        std::memcpy(&image[offset], Palette[color], 4);
     }
 
     void TMS9918::tick()
@@ -491,8 +499,12 @@ namespace R2SEGA8::Core
         if (state_.cpuAccessDelay)
             --state_.cpuAccessDelay;
         state_.masterPhase ^= 1;
-        if (state_.masterPhase)
-            return;
+        if (!state_.masterPhase)
+            clockDot();
+    }
+
+    void TMS9918::clockDot()
+    {
         clockMemory();
         if (state_.line < Height && state_.dot < Width)
             drawPixel();
@@ -501,9 +513,9 @@ namespace R2SEGA8::Core
             // O manual da TI inclui coincidências fora da tela. Os dots de borda usam os
             // mesmos bancos já buscados, sem produzir pixels nem ocupar slots extras de VRAM.
             if (state_.line < Height && state_.dot >= Width && state_.dot <= Width + 30)
-                spriteColor(state_.sprites, state_.spriteCount, state_.dot);
-            else if (state_.dot >= DotsPerLine - 32 && (state_.line + 1) % LinesPerFrame < Height)
-                spriteColor(state_.nextSprites, state_.nextSpriteCount, static_cast<int>(state_.dot) - static_cast<int>(DotsPerLine));
+                state_.status |= spritePixels_[SpriteMargin + state_.dot] & 0x20;
+            else if (state_.dot >= DotsPerLine - SpriteMargin && (state_.line + 1) % LinesPerFrame < Height)
+                state_.status |= spritePixels_[state_.dot + SpriteMargin - DotsPerLine] & 0x20;
         }
         if (++state_.dot == DotsPerLine)
         {
@@ -522,11 +534,20 @@ namespace R2SEGA8::Core
 
     void TMS9918::runMasterTicks(std::uint64_t count)
     {
-        for (std::uint64_t i = 0; i < count; ++i)
+        // A preparação da porta pode terminar em qualquer meio dot, antes da arbitragem.
+        while (count && state_.cpuAccessDelay)
+        {
             tick();
+            --count;
+        }
+        state_.masterTicks += count;
+        auto dots = (count >> 1) + (count & state_.masterPhase);
+        state_.masterPhase ^= count & 1u;
+        while (dots--)
+            clockDot();
     }
 
-    void TMS9918::restore(const State &state)
+    void TMS9918::validateSnapshot(const State &state) const
     {
         if (state.address >= 0x4000 || state.dot >= DotsPerLine || state.line >= LinesPerFrame || state.masterPhase > 1 ||
             state.drawingImage > 1)
@@ -550,7 +571,17 @@ namespace R2SEGA8::Core
         for (const auto &cell : state.background)
             if (cell.line >= LinesPerFrame || cell.column > 39 || cell.mode > 7)
                 throw std::invalid_argument("Invalid TMS9918 background fetch state.");
+    }
+
+    void TMS9918::restore(const State &state)
+    {
+        validateSnapshot(state);
         state_ = state;
+        // No dot zero o banco seguinte ainda vai ser transferido para a linha ativa.
+        if (state_.dot == 0 || state_.dot >= DotsPerLine - SpriteMargin)
+            prepareSpritePixels(state_.nextSprites, state_.nextSpriteCount);
+        else
+            prepareSpritePixels(state_.sprites, state_.spriteCount);
     }
 
     VideoFrame TMS9918::frame() const
