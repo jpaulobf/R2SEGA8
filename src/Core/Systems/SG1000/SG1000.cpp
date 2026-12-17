@@ -57,7 +57,9 @@ namespace R2SEGA8::Core
         audio.stateArchive(ar);
         ar(ram, cartRam, buttons, frame);
         ar.finish();
-        // Validadores dos componentes operam antes de publicar a máquina temporária na aplicação.
+        // A CPU já valida antes de alterar seus registradores.
+        vdp_.validateSnapshot(*video);
+        psg_.validateSnapshot(audio);
         cpu().restore(cpuState);
         vdp_.restore(*video);
         psg_.restore(audio);
