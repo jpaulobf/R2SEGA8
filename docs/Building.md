@@ -60,6 +60,12 @@ isolado com três ticks por chamada. A segunda inclui a Z80, a placa e a
 coleta do áudio, sem apresentação gráfica. Cada medida descarta 30 quadros
 de aquecimento e informa a mediana de nove blocos de 30 quadros em ms/quadro.
 
+Para medir a Z80 isoladamente, execute `./build-release/core_benchmark --z80`.
+Cada bloco de 59.736 T-states equivale à duração de um quadro NTSC com
+clock normal. O teste separa operações em registradores, memória e portas,
+instruções indexadas e HALT. O barramento usa 64 KiB de RAM e o hash inclui
+a memória e o estado da CPU, inclusive a fase da instrução em andamento.
+
 Para medir o SN76489 isoladamente, execute `./build-release/core_benchmark --psg`.
 Cada quadro sintético usa 59.736 clocks, três tons e ruído branco sincronizado
 com o terceiro tom. A saída é de 48 kHz, em mono no Master System e SG-1000
@@ -82,6 +88,26 @@ um tick em Master System NTSC, PAL e Game Gear. No SG-1000, o teste
 sem a opção de sprites ilimitados.
 
 ## Validação adicional da CPU
+
+O teste `z80_control_tests` verifica a primeira busca M1 durante a execução
+normal e em HALT. Ele mantém IRQ ativa durante WAIT, restaura o estado em
+T2 e confirma uma única leitura em T3 antes do reconhecimento da interrupção.
+Na sequência EI, INC B, altera o opcode na memória após T3 e restaura
+um snapshot da CPU. Confirma que T4 usa o byte já lido, atualiza os flags e o
+registrador interno Q e só então permite o reconhecimento da IRQ.
+Também verifica uma NMI pendente após 256 prefixos consecutivos e uma
+leitura de 16 bits que passa de FFFFh para 0000h. Nesse último caso, o
+teste restaura a CPU durante BUSACK, altera a memória nos dois endereços
+e verifica se apenas o byte ainda pendente reflete a mudança.
+
+Para JR, o teste de controle cobre as quatro condições e o salto
+incondicional. Ele verifica a passagem do PC por 0000h e restaura a CPU
+em BUSACK antes dos cinco T-states internos. PC e WZ só recebem o destino
+no último T-state de um salto tomado.
+
+O teste `z80_wait_snapshot_tests` inclui a segunda busca M1 de uma instrução
+com prefixo DD, a leitura do deslocamento de JR e DJNZ e a fase de espera
+das instruções IN A,(n) e OUT (n),A.
 
 Os testes locais são executados pelo CTest. Os vetores SingleStepTests e
 os exercitadores ZEXDOC/ZEXALL são opcionais e precisam ser obtidos separadamente.
