@@ -114,6 +114,15 @@ namespace R2SEGA8::Core
         // Valida e instala registradores e linhas externas; restore também usa este caminho para fases incompletas.
         void installState(const State &state);
 
+        // A decisão é a mesma no início do ciclo e ao retomar a instrução.
+        CycleKind firstCycle() const;
+
+        // Agenda o próximo byte sequencial sem reexecutar a instrução parcial.
+        bool continueFetch();
+
+        // Atualiza Q e o atraso de EI ao completar uma instrução sem interrupção.
+        void finishInstruction();
+
         // Retoma cálculos puros até a próxima micro-operação ou o fim da instrução.
         void resume();
 
