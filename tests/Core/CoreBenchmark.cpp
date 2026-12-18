@@ -1,4 +1,7 @@
 #include "Common/Hash.h"
+#include "Core/CPU/Z80/Z80.h"
+#include "Core/State/StateArchive.h"
+#include <initializer_list>
 #include "Core/Audio/SN76489/SN76489.h"
 #include "Core/Systems/GameGear/GameGear.h"
 #include "Core/Systems/MasterSystem/MasterSystem.h"
@@ -123,6 +126,30 @@ namespace
                   << R2SEGA8::Common::fnv1a64(vdp->frame().rgba, TMS9918::FrameBytes) << std::dec << '\n';
     }
 
+    struct BenchmarkBus final : Z80Bus
+    {
+        std::array<std::uint8_t, 65536> memory{};
+        std::uint8_t readMemory(std::uint16_t address) const override { return memory[address]; }
+        void writeMemory(std::uint16_t address, std::uint8_t value) override { memory[address] = value; }
+        std::uint8_t input(std::uint16_t) override { return 0xff; }
+        void output(std::uint16_t, std::uint8_t) override {}
+    };
+
+    void benchmarkZ80(const char *label, std::initializer_list<std::uint8_t> program)
+    {
+        BenchmarkBus bus;
+        std::copy(program.begin(), program.end(), bus.memory.begin());
+        Z80 cpu(bus);
+        measure(label, [&]
+                { cpu.runCycles(SegaVDP::MasterTicksPerFrame / 3); });
+        auto snapshot = cpu.snapshot();
+        std::vector<std::uint8_t> bytes;
+        StateArchive archive(bytes);
+        snapshot.stateArchive(archive);
+        archive(bus.memory);
+        std::cout << "  state=" << std::hex << R2SEGA8::Common::fnv1a64(bytes) << std::dec << '\n';
+    }
+
     void benchmarkPSG(const char *label, SN76489::Variant variant, bool stereo)
     {
         SN76489 chip(SN76489::DefaultClock, SN76489::DefaultSampleRate, variant, false, stereo);
@@ -193,9 +220,20 @@ int main(int argc, char **argv)
         benchmarkPSG("SG ", SN76489::Variant::TI, false);
         return 0;
     }
+    if (argc == 2 && std::string_view(argv[1]) == "--z80")
+    {
+        // INC B / LD A,B / ADD A,C / XOR B / JR para o início.
+        benchmarkZ80("Registers", {0x04, 0x78, 0x81, 0xa8, 0x18, 0xfa});
+        // INC A / LD (C000h),A / OUT (7Fh),A / JR para o início.
+        benchmarkZ80("Memory/IO", {0x3c, 0x32, 0, 0xc0, 0xd3, 0x7f, 0x18, 0xf8});
+        // LD IX,C000h / INC (IX+1) / BIT 0,(IX+1) / JR para INC.
+        benchmarkZ80("Indexed  ", {0xdd, 0x21, 0, 0xc0, 0xdd, 0x34, 1, 0xdd, 0xcb, 1, 0x46, 0x18, 0xf7});
+        benchmarkZ80("HALT     ", {0x76});
+        return 0;
+    }
     if (argc != 1)
     {
-        std::cerr << "Usage: core_benchmark [--clocks|--psg]\n";
+        std::cerr << "Usage: core_benchmark [--clocks|--psg|--z80]\n";
         return 1;
     }
     benchmarkSegaVDP("benchmark.sms", SegaVDP::Model::MasterSystem);
