@@ -2,6 +2,26 @@
 
 Todas as mudanças notáveis do R2SEGA8 são documentadas aqui.
 
+## Em desenvolvimento
+
+- A Z80 agenda diretamente os cinco T-states internos de JR quando o
+  salto é tomado e o ciclo de porta de IN A,(n) e OUT (n),A. Isso evita
+  repetir a decodificação após a leitura do operando.
+- A Z80 conclui instruções sem prefixo de quatro T-states no fim da
+  própria busca M1, sem reprocessar a busca pelo sequenciador.
+  A leitura continua em T3 e os efeitos nos registradores ocorrem em T4.
+
+- A Z80 agenda a primeira busca M1 diretamente quando nenhuma interrupção
+  é aceita. Isso evita uma suspensão do decodificador por instrução e mantém
+  a leitura do opcode em T3, inclusive durante HALT.
+- A Z80 evita repetir a decodificação entre leituras consecutivas de
+  operandos imediatos e na busca que segue o primeiro prefixo CB, ED, DD
+  ou FD. Cada byte continua usando seu próprio ciclo de barramento.
+- Em HALT, a Z80 conclui a busca M1 sem retomar o decodificador. A leitura
+  da memória, o refresh e a amostragem de interrupções mantêm a cadência.
+- O benchmark ganhou a opção `--z80`. Os testes cobrem IRQ durante WAIT,
+  restauração no meio de M1 e NMI após uma sequência longa de prefixos.
+
 ## v0.6.5
 
 ### Save states e rewind
