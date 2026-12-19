@@ -1,5 +1,6 @@
 #include "SaveStateStore.h"
 #include "Common/Hash.h"
+#include "Core/Cartridge/SegaMapper.h"
 #include <SDL3/SDL.h>
 #include <algorithm>
 #include <cstdint>
@@ -39,7 +40,7 @@ namespace R2SEGA8::Systems
                 const auto error = GetLastError();
                 if (error == ERROR_FILE_EXISTS || error == ERROR_ALREADY_EXISTS)
                     return false;
-                throw std::system_error(static_cast<int>(error), std::system_category(), "Unable to create save state temporary file");
+                throw std::system_error(static_cast<int>(error), std::system_category(), "Unable to create save temporary file");
             }
             std::size_t offset = 0;
             while (offset < data.size())
@@ -53,7 +54,7 @@ namespace R2SEGA8::Systems
                     CloseHandle(handle);
                     std::error_code ignored;
                     std::filesystem::remove(file, ignored);
-                    throw std::system_error(static_cast<int>(error), std::system_category(), "Unable to write save state");
+                    throw std::system_error(static_cast<int>(error), std::system_category(), "Unable to write save file");
                 }
                 offset += written;
             }
@@ -62,7 +63,7 @@ namespace R2SEGA8::Systems
                 const auto error = GetLastError();
                 std::error_code ignored;
                 std::filesystem::remove(file, ignored);
-                throw std::system_error(static_cast<int>(error), std::system_category(), "Unable to close save state");
+                throw std::system_error(static_cast<int>(error), std::system_category(), "Unable to close save file");
             }
 #else
             int flags = O_WRONLY | O_CREAT | O_EXCL;
@@ -77,7 +78,7 @@ namespace R2SEGA8::Systems
             {
                 if (errno == EEXIST)
                     return false;
-                throw std::system_error(errno, std::generic_category(), "Unable to create save state temporary file");
+                throw std::system_error(errno, std::generic_category(), "Unable to create save temporary file");
             }
             std::size_t offset = 0;
             while (offset < data.size())
@@ -91,7 +92,7 @@ namespace R2SEGA8::Systems
                     close(descriptor);
                     std::error_code ignored;
                     std::filesystem::remove(file, ignored);
-                    throw std::system_error(error, std::generic_category(), "Unable to write save state");
+                    throw std::system_error(error, std::generic_category(), "Unable to write save file");
                 }
                 offset += static_cast<std::size_t>(written);
             }
@@ -100,11 +101,19 @@ namespace R2SEGA8::Systems
                 const int error = errno;
                 std::error_code ignored;
                 std::filesystem::remove(file, ignored);
-                throw std::system_error(error, std::generic_category(), "Unable to close save state");
+                throw std::system_error(error, std::generic_category(), "Unable to close save file");
             }
 #endif
             return true;
         }
+    }
+
+    static std::string saveName(const Core::Cartridge &cartridge, Common::SystemType type)
+    {
+        std::ostringstream name;
+        name << static_cast<unsigned>(type) << '-' << std::hex << std::setw(16) << std::setfill('0')
+             << Common::fnv1a64(cartridge.rom());
+        return name.str();
     }
 
     SaveStateStore::SaveStateStore(std::filesystem::path directory) : directory_(std::move(directory)) {}
@@ -113,17 +122,11 @@ namespace R2SEGA8::Systems
     {
         if (!board.supportsSaveState() || slot < 1 || slot > 3)
             throw std::runtime_error("Save state unavailable or invalid slot.");
-        const auto hash = Common::fnv1a64(board.cartridge().rom());
-        std::ostringstream name;
-        name << static_cast<unsigned>(board.type()) << '-' << std::hex << std::setw(16) << std::setfill('0') << hash
-             << ".slot" << slot << ".state";
-        return directory_ / name.str();
+        return directory_ / (saveName(board.cartridge(), board.type()) + ".slot" + std::to_string(slot) + ".state");
     }
 
-    void SaveStateStore::save(const Core::Board &board, unsigned slot) const
+    static void writeAtomic(const std::filesystem::path &destination, const std::vector<std::uint8_t> &data)
     {
-        const auto destination = path(board, slot);
-        const auto data = board.saveState();
         std::filesystem::create_directories(destination.parent_path());
         std::random_device random;
         for (unsigned attempt = 0; attempt < 10; ++attempt)
@@ -140,9 +143,43 @@ namespace R2SEGA8::Systems
             const std::string error = SDL_GetError();
             std::error_code ignored;
             std::filesystem::remove(temporary, ignored);
-            throw std::runtime_error("Unable to replace save state: " + error);
+            throw std::runtime_error("Unable to replace save file: " + error);
         }
-        throw std::runtime_error("Unable to create a unique save state temporary file.");
+        throw std::runtime_error("Unable to create a unique save temporary file.");
+    }
+
+    void SaveStateStore::save(const Core::Board &board, unsigned slot) const
+    {
+        const auto destination = path(board, slot);
+        writeAtomic(destination, board.saveState());
+    }
+
+    void SaveStateStore::loadSram(Core::Cartridge &cartridge, Common::SystemType type) const
+    {
+        if (type != Common::SystemType::MasterSystem && type != Common::SystemType::GameGear)
+            return;
+        const auto source = directory_ / (saveName(cartridge, type) + ".sav");
+        if (!std::filesystem::exists(source))
+            return;
+        if (!std::filesystem::is_regular_file(source) || std::filesystem::file_size(source) != Core::SegaMapper::SramSize)
+            throw std::runtime_error("Expected a 32 KiB SRAM file: " + source.u8string());
+        std::ifstream file(source, std::ios::binary);
+        std::vector<std::uint8_t> data(Core::SegaMapper::SramSize);
+        if (!file.read(reinterpret_cast<char *>(data.data()), data.size()) || file.peek() != std::char_traits<char>::eof())
+            throw std::runtime_error("Unable to read SRAM: " + source.u8string());
+        cartridge.ram() = std::move(data);
+        cartridge.setSramDirty(false);
+    }
+
+    void SaveStateStore::flushSram(Core::Board &board) const
+    {
+        const auto &cart = board.cartridge();
+        if (!cart.sramDirty())
+            return;
+        if (cart.ram().size() != Core::SegaMapper::SramSize)
+            throw std::runtime_error("Invalid SRAM size.");
+        writeAtomic(directory_ / (saveName(cart, board.type()) + ".sav"), cart.ram());
+        board.markSramSaved();
     }
 
     std::vector<std::uint8_t> SaveStateStore::load(const Core::Board &board, unsigned slot) const

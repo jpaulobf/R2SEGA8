@@ -15,9 +15,13 @@ namespace R2SEGA8::Systems
 
         // Serializa a placa e grava o slot da ROM no diretório configurado.
         void save(const Core::Board &board, unsigned slot) const;
-        
+
         // Lê os bytes do slot da ROM para posterior validação pela placa.
         std::vector<std::uint8_t> load(const Core::Board &board, unsigned slot) const;
+
+        // SRAM sem cabeçalho, independente dos slots e do caminho da ROM.
+        void loadSram(Core::Cartridge &cartridge, Common::SystemType type) const;
+        void flushSram(Core::Board &board) const;
 
     private:
         // Resolve o nome do arquivo a partir do sistema, da ROM e do slot.

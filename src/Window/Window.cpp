@@ -242,6 +242,8 @@ namespace R2SEGA8::Window
             if (callbacks.unload && callbacks.hasRom && callbacks.hasRom())
             {
                 callbacks.unload();
+                if (callbacks.hasRom())
+                    return;
                 romName.clear();
                 updateTitle();
             }

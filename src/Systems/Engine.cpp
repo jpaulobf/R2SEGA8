@@ -117,9 +117,38 @@ int R2SEGA8::Systems::Engine::run()
             resetAudio = resetTiming = true;
             resetFPS();
         };
+        const auto flushSram = [&]()
+        {
+            if (board && board->cartridge().sramDirty())
+                saveStateStore().flushSram(*board);
+        };
+        bool sramErrorReported = false;
+        const auto tryFlushSram = [&](bool automatic = false)
+        {
+            try
+            {
+                flushSram();
+                sramErrorReported = false;
+                return true;
+            }
+            catch (const std::exception &error)
+            {
+                if (!automatic || !sramErrorReported)
+                {
+                    std::cerr << "SRAM: " << error.what() << '\n';
+                    SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Unable to save SRAM", error.what(), nullptr);
+                }
+                sramErrorReported = true;
+                return false;
+            }
+        };
         R2SEGA8::Window::Callbacks callbacks;
         callbacks.openRom = [&](R2SEGA8::Core::Cartridge cartridge, R2SEGA8::Common::SystemType type)
         {
+            // Gravar antes da leitura também cobre reabrir a mesma ROM.
+            flushSram();
+            if (type == Common::SystemType::MasterSystem || type == Common::SystemType::GameGear)
+                saveStateStore().loadSram(cartridge, type);
             auto next = configuredBoard(type, std::move(cartridge), audioSettings, executionSettings);
             publishBoard(std::move(next));
             reportLoadedBoard(*board);
@@ -216,6 +245,8 @@ int R2SEGA8::Systems::Engine::run()
                 if (!board)
                     throw std::runtime_error("Save state unavailable or invalid slot.");
                 const auto data = saveStateStore().load(*board, slot);
+                if (!tryFlushSram())
+                    return;
                 auto next = configuredBoard(board->type(), board->cartridge(), audioSettings, executionSettings);
                 next->loadState(data);
                 next->setSpriteUnlimited(executionSettings.unlimitedSpritesEnabled);
@@ -232,14 +263,18 @@ int R2SEGA8::Systems::Engine::run()
             if (!board)
                 return;
             // Reconstrói toda a máquina com a imagem já carregada, sem reler o arquivo no disco.
+            if (!tryFlushSram())
+                return;
             auto cartridge = board->cartridge();
-            std::fill(cartridge.ram().begin(), cartridge.ram().end(), 0);
+            if (board->type() == Common::SystemType::SG1000)
+                std::fill(cartridge.ram().begin(), cartridge.ram().end(), 0);
             auto next = configuredBoard(board->type(), std::move(cartridge), audioSettings, executionSettings);
             publishBoard(std::move(next));
         };
         callbacks.unload = [&]()
         {
-            publishBoard(nullptr);
+            if (tryFlushSram())
+                publishBoard(nullptr);
         };
         callbacks.audioSettings = [&]()
         { return audioSettings; };
@@ -273,9 +308,7 @@ int R2SEGA8::Systems::Engine::run()
             const bool profileChanged = settings.consoleProfile != executionSettings.consoleProfile;
             if (profileChanged && board && board->consoleProfile())
             {
-                auto cartridge = board->cartridge();
-                std::fill(cartridge.ram().begin(), cartridge.ram().end(), 0);
-                auto next = configuredBoard(board->type(), std::move(cartridge), audioSettings, settings);
+                auto next = configuredBoard(board->type(), board->cartridge(), audioSettings, settings);
                 publishBoard(std::move(next));
                 reportLoadedBoard(*board);
             }
@@ -373,6 +406,9 @@ int R2SEGA8::Systems::Engine::run()
                                        timedBoard() && board->supportsSaveState() && input.isRewindPressed();
             if (nextRewinding != rewinding)
             {
+                // Salva o progresso antes de substituir a RAM por snapshots antigos.
+                if (nextRewinding && (sramErrorReported || !tryFlushSram(true)))
+                    return;
                 rewinding = nextRewinding;
                 if (rewinding)
                     rewind.beginRewind();
@@ -424,6 +460,8 @@ int R2SEGA8::Systems::Engine::run()
         const std::unique_ptr<R2SEGA8::Systems::Input, decltype(stopInput)> inputSession(&input, stopInput);
         if (!input.initialize())
             std::cerr << "Input: Gamepads unavailable: " << SDL_GetError() << '\n';
+        constexpr auto sramInterval = std::chrono::seconds(5);
+        auto nextSramCheck = Clock::now() + sramInterval;
         while (running)
         {
             if (!window.processEvents())
@@ -519,6 +557,11 @@ int R2SEGA8::Systems::Engine::run()
             }
             if (!running)
                 break;
+            if (Clock::now() >= nextSramCheck)
+            {
+                tryFlushSram(true);
+                nextSramCheck = Clock::now() + sramInterval;
+            }
             window.render();
             synchronizeLoop();
             resetRuntime();
@@ -528,7 +571,27 @@ int R2SEGA8::Systems::Engine::run()
                 pacer.takeFrame(Clock::now());
             std::this_thread::sleep_until(pacer.deadline());
         }
-        return 0;
+        // Mantém a placa viva para permitir uma nova tentativa antes de sair.
+        for (;;)
+        {
+            try
+            {
+                flushSram();
+                return 0;
+            }
+            catch (const std::exception &error)
+            {
+                std::cerr << "SRAM: " << error.what() << '\n';
+                const SDL_MessageBoxButtonData buttons[] = {
+                    {SDL_MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT, 1, "Retry"},
+                    {0, 0, "Exit without saving"}};
+                const SDL_MessageBoxData dialog{SDL_MESSAGEBOX_ERROR, nullptr, "Unable to save SRAM",
+                                                error.what(), 2, buttons, nullptr};
+                int choice = -1;
+                if (!SDL_ShowMessageBox(&dialog, &choice) || choice == 0)
+                    return 1;
+            }
+        }
     }
     catch (const std::exception &error)
     {
