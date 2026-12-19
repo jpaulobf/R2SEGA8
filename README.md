@@ -40,6 +40,22 @@ console profile used when saving. Save states require version 5 on Master
 System, version 2 on Game Gear and version 1 on SG-1000. Rewind is available
 for all three systems.
 
+## In-game saves
+
+Master System and Game Gear games using the Sega mapper can save progress
+directly to cartridge SRAM. R2SEGA8 checks for changes every five seconds
+and writes pending changes on reset, ROM switch, unload and normal exit.
+Reset and PAL/NTSC changes preserve SRAM.
+
+Each save is a raw 32 KiB `.sav` file in the same folder as save states
+(`%APPDATA%\R2SEGA8\R2SEGA8\saves` on Windows). The filename combines the
+system ID and ROM content hash, so renaming a ROM or opening it from a ZIP
+keeps the same save. Back up this folder before moving to another computer.
+
+Loading a state or rewinding restores cartridge RAM in memory. The disk
+save changes only when the game writes different data to SRAM again.
+If a save has an unexpected size, loading stops to protect the file.
+
 ## Display
 
 Starts at **3X**. Choose **1X–5X** in **Display**, or press **Ctrl+1–5**.
