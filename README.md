@@ -8,11 +8,12 @@
 A Sega SG-1000, Master System and Game Gear emulator written from
 scratch in C++, developed alongside R2NES / R2BOY.
 
-The project is in early development. SG-1000 emulation is stable for general
-use, with backgrounds, sprites, controllers and PSG audio. Master System
-emulation is experimental, and compatibility is still being improved.
-Game Gear has an initial CPU memory map, Sega cartridge mapper, video, controls
-and stereo PSG audio; compatibility is still being improved.
+- **SG-1000** emulation is stable for general use.
+- **Master System** games have run well in extensive gameplay tests.
+  The [compatibility list](COMPATIBILITY_LIST.md) currently covers only a
+  small part of that testing.
+- **Game Gear** emulation supports stereo PSG audio. The games tested so far
+  have run without reported issues, and basic compatibility testing continues.
 
 ## Opening a ROM
 
