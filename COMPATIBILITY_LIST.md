@@ -94,4 +94,18 @@ Use **1 estrela** se a ROM não abrir ou se o teste confirmar que ela não chega
 
 | Nome do jogo | Região | Nota | Comentários |
 | --- | :---: | :---: | --- |
-| Sonic The Hedgehog | USA | ⭐⭐⭐⭐⭐ | SFI - rodado até o início do mundo 2 |
+| 5 in One FunPak | USA | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Addams Family, The | World | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Adventures of Batman & Robin, The | USA, Europe | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Aerial Assault | World | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Aerial Assault (Rev 1) | World | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Aladdin | USA, Europe, Brazil | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Alien 3 | USA, Europe | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Andre Agassi Tennis | USA | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Arcade Classics | USA | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Arch Rivals - The Arcade Game | USA | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Arena - Maze of Death ~ Arena | USA, Europe | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Ariel the Little Mermaid | USA, Europe, Brazil | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Asterix and the Great Rescue | USA, Brazil | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Ax Battler - A Legend of Golden Axe ~ Golden Axe | USA, Europe, Brazil | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Ayrton Senna's Super Monaco GP II | USA, Europe, Brazil | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
