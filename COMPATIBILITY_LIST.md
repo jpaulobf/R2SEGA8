@@ -125,3 +125,11 @@ Use **1 estrela** se a ROM não abrir ou se o teste confirmar que ela não chega
 | Bubble Bobble | USA | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
 | Bugs Bunny in Double Trouble | USA, Europe | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
 | Bust-A-Move | USA | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Fatal Fury Special | USA | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| FIFA Soccer 96 (En,Fr,De,Es) | USA, Europe | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Hook | USA | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Krusty's Fun House | USA, Europe | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Ristar ~ Ristar - The Shooting Star | World | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| RoboCop versus The Terminator | USA, Europe | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Sonic The Hedgehog 2 | World | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Virtua Fighter Animation | USA, Europe | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
