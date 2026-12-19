@@ -17,7 +17,7 @@ namespace R2SEGA8::Common
         bool vsync = true;
         bool integerScaling = true;
         bool bilinearFilterEnabled = false;
-        bool pixelArtEnabled = false;
+        bool pixelArtEnabled = true;
         bool scanlinesEnabled = false;
         bool cropLeftEnabled = false;
         unsigned scanlineLevel = 5;
