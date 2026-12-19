@@ -109,3 +109,19 @@ Use **1 estrela** se a ROM não abrir ou se o teste confirmar que ela não chega
 | Asterix and the Great Rescue | USA, Brazil | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
 | Ax Battler - A Legend of Golden Axe ~ Golden Axe | USA, Europe, Brazil | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
 | Ayrton Senna's Super Monaco GP II | USA, Europe, Brazil | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Baku Baku | USA | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Barbie Super Model (Proto) | USA | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Bare Knuckle ~ Streets of Rage | World | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Bare Knuckle II ~ Streets of Rage 2 ~ Streets of Rage II | World | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Batman Forever | World | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Batman Returns | World | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Batter Up | USA | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Battleship - The Classic Naval Combat Game | USA | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Battletoads | USA | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Beavis and Butt-Head | USA, Europe | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Berenstain Bears' Camping Adventure, The | USA | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Bonkers Wax Up! | USA, Europe | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Bram Stoker's Dracula | USA | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Bubble Bobble | USA | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Bugs Bunny in Double Trouble | USA, Europe | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Bust-A-Move | USA | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
