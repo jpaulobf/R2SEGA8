@@ -55,7 +55,7 @@ namespace R2SEGA8::Core
         auto video = std::make_unique<SegaVDP::Snapshot>();
         auto audio = psg_.snapshot();
         auto ram = ram_;
-        std::vector<std::uint8_t> cartRam(hasCartRam ? 0x8000 : 0);
+        std::vector<std::uint8_t> cartRam(hasCartRam ? SegaMapper::SramSize : 0);
         std::array<std::uint8_t, 3> banks{};
         std::uint8_t mapper = 0;
         Common::InputState buttons{};
