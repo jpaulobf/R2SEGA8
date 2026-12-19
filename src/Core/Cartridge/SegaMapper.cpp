@@ -37,12 +37,19 @@ namespace R2SEGA8::Core
                 state_.control = value;
                 // A RAM do cartucho é reservada sob demanda ao ser habilitada.
                 if ((value & 0x08) && cartridge.ram().empty())
-                    cartridge.ram().resize(0x8000);
+                    cartridge.ram().resize(SramSize);
             }
             else if (address >= 0xfffd)
                 state_.banks[address - 0xfffd] = value;
         }
         else if (address >= 0x8000 && (state_.control & 0x08))
-            cartridge.ram()[(state_.control & 0x04 ? 0x4000 : 0) + (address & 0x3fff)] = value;
+        {
+            auto &byte = cartridge.ram()[(state_.control & 0x04 ? 0x4000 : 0) + (address & 0x3fff)];
+            if (byte != value)
+            {
+                byte = value;
+                cartridge.setSramDirty(true);
+            }
+        }
     }
 }

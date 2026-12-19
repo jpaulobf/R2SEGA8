@@ -11,6 +11,8 @@ namespace R2SEGA8::Core
     class SegaMapper
     {
     public:
+        static constexpr std::size_t SramSize = 0x8000;
+
         struct State
         {
             std::array<std::uint8_t, 3> banks{{0, 1, 2}};
