@@ -34,7 +34,7 @@ namespace R2SEGA8::Core
 
         // Executa exatamente o orçamento de T-states; exige mapa de memória implementado.
         std::uint64_t runCycles(std::uint64_t budget);
-        
+
         // Converte ciclos da placa em T-states, inclusive ao executar com breakpoints.
         std::uint64_t cpuCyclesFor(std::uint64_t budget) const;
         void setCPUOverclock(bool enabled, float multiplier);
@@ -86,6 +86,9 @@ namespace R2SEGA8::Core
 
         // Expõe o cartucho da máquina para consulta, sem transferir sua posse.
         const Cartridge &cartridge() const { return cartridge_; }
+
+        // Indica se o cartucho possui SRAM e se ela foi modificada desde a última gravação.
+        void markSramSaved() { cartridge_.setSramDirty(false); }
 
         // Expõe os bytes físicos da RAM interna, sem aplicar espelhamento de endereços.
         const std::vector<std::uint8_t> &ram() const { return ram_; }
