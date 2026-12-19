@@ -146,6 +146,14 @@ carregar novamente cria outro cartucho. Esse suporte não inclui a versão taiwa
 Referências: [catálogo do MAME](https://github.com/mamedev/mame/blob/master/hash/sg1000.xml)
 e [mapeamento do cartucho no MAME](https://github.com/mamedev/mame/blob/master/src/devices/bus/sega8/rom.cpp).
 
+No Master System e no Game Gear, o mapeador Sega aloca dois bancos de 16 KiB
+sob demanda. A Engine carrega a SRAM antes de construir a placa. O
+`SaveStateStore` grava os dois bancos em formato bruto em `<sistema>-<hash>.sav`,
+com o mesmo identificador dos slots e substituição por arquivo temporário.
+Apenas escritas que alteram bytes pelo mapeador sinalizam uma gravação pendente.
+A Engine grava antes de restaurar um slot ou iniciar o rewind. O indicador de
+alteração fica fora dos snapshots e só é limpo após a gravação bem-sucedida.
+
 A RAM começa zerada por convenção desta etapa, sem simulação do estado
 elétrico de partida. VRAM e RAM de cartucho pertencem aos respectivos componentes;
 uma futura BIOS também não pertence a esse vetor de RAM interna.

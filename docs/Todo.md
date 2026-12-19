@@ -26,7 +26,7 @@ quando a funcionalidade estiver implementada e testada.
 
 ### Prioridade essencial
 
-- [ ] **1. SRAM** — Gravar e restaurar arquivos `.sav` por jogo, independentemente dos save states. Verificar se o progresso persiste ao fechar e reabrir o emulador.
+- [x] **1. SRAM** — Gravar e restaurar arquivos `.sav` por jogo, independentemente dos save states. Verificar se o progresso persiste ao fechar e reabrir o emulador.
 - [ ] **2. Codemasters** — Implementar o mapeador e testar a troca de bancos.
 
 ### Prioridade alta
