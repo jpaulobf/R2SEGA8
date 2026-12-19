@@ -14,8 +14,74 @@ Use **1 estrela** se a ROM não abrir ou se o teste confirmar que ela não chega
 
 | Nome do jogo | Região | Nota | Comentários |
 | --- | :---: | :---: | --- |
-| 3 Ninjas Kick Back | USA | ⭐⭐⭐⭐⭐ | SFI - rodado até o início da fase 2 |
-
+| Bank Panic | Japan | ⭐⭐⭐⭐⭐ | Sem Falhas Identificadas (SFI) / No Defects Identified (NDI) |
+| Black Onyx, The | Japan | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Bomb Jack | Japan | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Borderline | Japan, Europe | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| C_So! | Japan | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Castle, The | Japan | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Chack'n Pop | Japan | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Champion Baseball | Japan | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Champion Billiards | Japan | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Champion Boxing | Japan | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Champion Golf | Japan | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Champion Ice Hockey | Japan | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Champion Kendou | Japan | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Champion Pro Wrestling | Japan | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Champion Soccer | Japan | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Champion Tennis | Japan | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Championship Lode Runner | Japan | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Choplifter | Japan | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Congo Bongo | Japan, Europe | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Dokidoki Penguin Land | Japan | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Dragon Wang | Japan | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Drol | Japan | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Elevator Action | Japan | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Exerion | Japan, Europe | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Flicky | Japan | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Girl's Garden | Japan | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Golgo 13 | Japan | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| GP World | Japan | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Gulkave | Japan | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Guzzler | Japan | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| H.E.R.O. | Japan | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Hang-On II | Japan | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Home Mahjong | Japan | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Hustle Chumy | Japan | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Hyper Sports | Japan | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| James Bond 007 | Japan | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Lode Runner | Japan, Europe | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Mahjong | Japan | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Monaco GP | Japan | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Ninja Princess | Japan | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| N-Sub (1988) | Europe | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Orguss | Japan, Europe | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Pacar | Japan, Europe | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Pachinko | Japan | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Pachinko II | Japan | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Pitfall II - The Lost Caverns | Japan | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Pop Flamer | Japan, Europe | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Q-bert | Japan | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Rock n' Bolt | Japan | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Safari Hunting | Japan | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Safari Race | Japan | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Sega Flipper | Japan, Europe | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Sega-Galaga | Japan | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Serizawa Hachidan no Tsumeshogi | Japan | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Shinnyushain Tooru Kun | Japan | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Sindbad Mystery | Japan, Europe | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Soukoban | Japan | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Space Invaders | Japan | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Space Mountain | Japan | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Space Slalom | Japan | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Star Force | Japan | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Star Jacker | Japan, Europe | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Super Tank | Japan | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Wonder Boy | Japan | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Yamato | Japan, Europe | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Zaxxon | Japan | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Zippy Race | Japan | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Zoom 909 | Japan | ⭐⭐⭐⭐⭐ |  (SFI) / (NDI) |
 
 ### Jogos - Master System
 
