@@ -37,11 +37,15 @@ namespace R2SEGA8::Core
         // Retorna o perfil resolvido; Automatic nunca permanece após o carregamento.
         CartridgeProfile profile() const { return profile_; }
 
-        // Expõe a RAM volátil do cartucho para inspeção, separada da RAM interna da placa.
+        // Expõe a RAM do cartucho para inspeção, separada da RAM interna da placa.
         const std::vector<std::uint8_t> &ram() const { return ram_; }
 
         // Permite ao mapeador da placa atualizar a memória física do cartucho.
         std::vector<std::uint8_t> &ram() { return ram_; }
+
+        // Só escritas do mapeador sinalizam alterações, não a restauração de snapshots.
+        bool sramDirty() const { return sramDirty_; }
+        void setSramDirty(bool dirty) { sramDirty_ = dirty; }
 
         // Retorna o caminho absoluto normalizado do arquivo de origem.
         const std::filesystem::path &path() const { return path_; }
@@ -63,6 +67,7 @@ namespace R2SEGA8::Core
         std::filesystem::path path_;
         std::vector<std::uint8_t> rom_;
         std::vector<std::uint8_t> ram_;
+        bool sramDirty_ = false;
         CartridgeProfile profile_ = CartridgeProfile::PlainROM;
         std::optional<SegaHeader> header_;
         Common::SystemType suggested_ = Common::SystemType::Unknown;
