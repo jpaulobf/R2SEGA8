@@ -384,8 +384,6 @@ namespace
         ++expectedChanges;
         if (!settings.unlimitedSpritesEnabled || changes != expectedChanges)
             throw std::runtime_error("Unlimited sprites must toggle back through the callback");
-        if (settings.bilinearFilterEnabled || !hasVideoTexture(8, 8))
-            throw std::runtime_error("Bilinear filtering must be disabled by default");
         menuOption(window, "Display", "Bilinear Filter");
         ++expectedChanges;
         window.render();
@@ -398,7 +396,7 @@ namespace
             throw std::runtime_error("Disabling bilinear filtering must restore nearest filtering");
         auto *texture = videoTexture(8, 8);
         if (!texture || settings.pixelArtEnabled)
-            throw std::runtime_error("Pixel Art must be disabled by default");
+            throw std::runtime_error("Disabling bilinear filtering must leave Pixel Art off");
         menuOption(window, "Display", "Pixel Art");
         ++expectedChanges;
         SDL_ScaleMode filter = SDL_SCALEMODE_INVALID;
@@ -743,7 +741,12 @@ int main()
                 memoryQueries != 0 || ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel))
                 throw std::runtime_error("Clicking a ROM must load once by extension and close the dialog");
             window.render();
-            if (!hasVideoTexture(8, 8))
+            if (!executionSettings.pixelArtEnabled || executionSettings.bilinearFilterEnabled)
+                throw std::runtime_error("Pixel Art must be the default display filter");
+            // Use the ImGui image path to inspect the video bounds for Light Phaser tests.
+            menuOption(window, "Display", "Pixel Art");
+            window.render();
+            if (executionSettings.pixelArtEnabled || !hasVideoTexture(8, 8))
                 throw std::runtime_error("Frame callback did not produce a nearest-filtered presentation texture");
             {
                 const auto bounds = videoBounds(8, 8);
