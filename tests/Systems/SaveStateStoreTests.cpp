@@ -39,6 +39,70 @@ namespace
             return path;
         }
     };
+
+    template <class System>
+    void testSram(const Fixture &fixture, R2SEGA8::Systems::SaveStateStore &store, System &board,
+                  const char *name, const char *save, std::uint8_t marker)
+    {
+        using namespace R2SEGA8;
+        const auto path = fixture.directory / "saves" / save;
+        const auto rom = fixture.rom(name, '\x76');
+        auto cartridge = Tests::loadCartridge(rom);
+        store.loadSram(cartridge, board.type());
+        check(cartridge.ram().empty(), "Systems with identical ROM bytes must not share SRAM");
+        board.writeMemory(0xfffc, 8);
+        board.writeMemory(0x8000, 0);
+        store.flushSram(board);
+        check(!std::filesystem::exists(path), "Enabling RAM without changing it must not create a save");
+        board.writeMemory(0x8000, marker);
+        board.writeMemory(0xfffc, 12);
+        board.writeMemory(0xbfff, 0xbc);
+        board.writeMemory(0xfffc, 0);
+        const auto oldState = board.saveState();
+        store.flushSram(board);
+        check(std::filesystem::file_size(path) == 32768 && !board.cartridge().sramDirty(), "Expected raw 32 KiB SRAM");
+        board.writeMemory(0xfffc, 12);
+        board.writeMemory(0xbfff, 0x7d);
+        store.flushSram(board);
+        board.loadState(oldState);
+        store.flushSram(board);
+        store.loadSram(cartridge, board.type());
+        auto reopened = std::make_unique<System>(std::move(cartridge));
+        reopened->writeMemory(0xfffc, 8);
+        check(reopened->readMemory(0x8000) == marker, "First SRAM bank lost on reopen");
+        reopened->writeMemory(0xfffc, 12);
+        check(reopened->readMemory(0xbfff) == 0x7d, "Restoring a snapshot must not overwrite the second bank on disk");
+        auto different = Tests::loadCartridge(fixture.rom(name, '\x77'));
+        store.loadSram(different, board.type());
+        check(different.ram().empty(), "Same filename with different ROM data must not share SRAM");
+
+        reopened->writeMemory(0xbfff, 0x45);
+        bool failed = false;
+        try
+        {
+            Systems::SaveStateStore(rom).flushSram(*reopened);
+        }
+        catch (const std::exception &)
+        {
+            failed = true;
+        }
+        check(failed && reopened->cartridge().sramDirty(), "A failed save must remain pending");
+        store.flushSram(*reopened);
+        check(!reopened->cartridge().sramDirty(), "Retry must flush pending changes");
+        std::filesystem::resize_file(path, 123);
+        auto fresh = Tests::loadCartridge(fixture.rom(name, '\x76'));
+        failed = false;
+        try
+        {
+            store.loadSram(fresh, board.type());
+        }
+        catch (const std::exception &)
+        {
+            failed = true;
+        }
+        check(failed && fresh.ram().empty() && std::filesystem::file_size(path) == 123,
+              "A truncated save must be rejected without modifying the cartridge or file");
+    }
 }
 
 int main()
@@ -133,6 +197,8 @@ int main()
             gg->loadState(store.load(*gg, slot));
             check(gg->readMemory(0xc000) == slot + 10, "Game Gear slots must preserve independent states");
         }
+        testSram(fixture, store, sms, "renamed.sms", "3-af63eb4c86020609.sav", 0x42);
+        testSram(fixture, store, *gg, "renamed.gg", "4-af63eb4c86020609.sav", 0x54);
         std::cout << "Save state store tests passed\n";
     }
     catch (const std::exception &error)
