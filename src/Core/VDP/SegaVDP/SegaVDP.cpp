@@ -91,7 +91,7 @@ namespace R2SEGA8::Core
             updateColor(i);
     }
 
-    void SegaVDP::snapshot(Snapshot &s) const
+    void SegaVDP::snapshot(Snapshot &s, bool rewind) const
     {
         s.chip = state_;
         s.selectedSprites = selectedSprites_;
@@ -102,6 +102,9 @@ namespace R2SEGA8::Core
         s.spriteCount = spriteCount_;
         s.hardwareSpriteCount = hardwareSpriteCount_;
         s.images = images_;
+        // O histórico mostra quadros prontos. Os slots em disco mantêm a imagem original.
+        if (rewind && filters_)
+            s.images[state_.drawingImage ^ 1] = presentedImage();
         s.gameGearCram = gameGearCram_;
         s.gameGearCramLatch = gameGearCramLatch_;
         s.blankStart = blankStart_;
@@ -154,6 +157,12 @@ namespace R2SEGA8::Core
         spriteCount_ = s.spriteCount;
         hardwareSpriteCount_ = s.hardwareSpriteCount;
         images_ = s.images;
+        if (filters_)
+        {
+            for (auto &frame : filters_->frames)
+                frame.samples.fill({});
+            filters_->cached = false;
+        }
         gameGearCram_ = s.gameGearCram;
         gameGearCramLatch_ = s.gameGearCramLatch;
         rebuildVideoTables();
@@ -485,8 +494,24 @@ namespace R2SEGA8::Core
             if (color)
                 paletteIndex = paletteBase_ + color;
         }
-        if (visible && renderSprites_ && spritePixels_[x] && !backgroundPriority)
-            paletteIndex = paletteBase_ + spritePixels_[x];
+        const unsigned sprite = visible && renderSprites_ ? spritePixels_[x] : 0;
+        if (filters_)
+        {
+            auto &frame = filters_->frames[state_.drawingImage];
+            if (x == 0)
+                frame.scroll[y] = scrollX_;
+            auto &sample = frame.samples[y * Width + x];
+            sample = {};
+            if (visible && mode4 && renderTiles_)
+            {
+                std::memcpy(&sample.background, palette_[paletteIndex].data(), 4);
+                if (sprite)
+                    std::memcpy(&sample.sprite, palette_[paletteBase_ + sprite].data(), 4);
+                sample.priority = backgroundPriority;
+            }
+        }
+        if (sprite && !backgroundPriority)
+            paletteIndex = paletteBase_ + sprite;
         auto &image = images_[state_.drawingImage];
         const auto offset = (y * Width + x) * 4;
         const auto &rgba = palette_[paletteIndex];
@@ -627,6 +652,8 @@ namespace R2SEGA8::Core
                 {
                     blankStart_ = Height;
                     state_.drawingImage ^= 1;
+                    if (filters_)
+                        filters_->cached = false;
                     ++state_.completedFrames;
                 }
                 else if (state_.line == linesPerFrame())
@@ -637,7 +664,7 @@ namespace R2SEGA8::Core
 
     VideoFrame SegaVDP::frame() const
     {
-        const auto *pixels = images_[state_.drawingImage ^ 1].data();
+        const auto *pixels = presentedImage().data();
         // A área do portátil começa em (48, 24); o passo continua sendo o da imagem completa.
         if (model_ == Model::GameGear)
             return {pixels + (24 * Width + 48) * 4, 160, 144, Width * 4, state_.completedFrames};

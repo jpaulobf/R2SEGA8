@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <memory>
 #include <cstdint>
 #include "../VideoFrame.h"
 
@@ -158,6 +159,7 @@ namespace R2SEGA8::Core
 
         // Retorna o último quadro completo; no Game Gear expõe apenas a área central.
         VideoFrame frame() const;
+        void setVideoFilters(bool dithering, bool transparency);
 
         // Ativa ou desativa a apresentação do fundo.
         void setRenderTiles(bool enabled) { renderTiles_ = enabled; }
@@ -188,7 +190,7 @@ namespace R2SEGA8::Core
         }
 
         // Copia o estado, a imagem e a paleta específica do modelo para o snapshot.
-        void snapshot(Snapshot &snapshot) const;
+        void snapshot(Snapshot &snapshot, bool rewind = false) const;
 
         // Valida e restaura o snapshot de vídeo do modelo atual.
         void validateSnapshot(const Snapshot &snapshot) const;
@@ -240,7 +242,30 @@ namespace R2SEGA8::Core
         unsigned spriteCount_ = 0, hardwareSpriteCount_ = 0;
         // Derivados dos sprites da linha; restaurados a partir do snapshot sem alterar seu formato.
         std::array<std::uint8_t, Width> spritePixels_{}, spriteOverlaps_{};
-        std::array<std::array<std::uint8_t, FrameBytes>, 2> images_{};
+        using Image = std::array<std::uint8_t, FrameBytes>;
+        std::array<Image, 2> images_{};
+
+        // Captura cores no instante do dot, antes que uma escrita na CRAM as altere.
+        // Zero indica camada ausente. As cores da paleta têm alfa 255, inclusive o preto.
+        struct Sample
+        {
+            std::uint32_t background = 0, sprite = 0;
+            bool priority = false;
+        };
+        struct FilterFrame
+        {
+            std::array<Sample, Width * Height> samples{};
+            std::array<unsigned, Height> scroll{};
+        };
+        struct Filters
+        {
+            std::array<FilterFrame, 2> frames{};
+            Image output{};
+            std::array<std::uint32_t, Width * Height> smoothed{};
+            bool dithering = false, transparency = false, cached = false;
+        };
+        std::unique_ptr<Filters> filters_;
+        const Image &presentedImage() const;
         bool renderTiles_ = true, renderSprites_ = true, spriteUnlimited_ = true;
         // Avança o endereço de VRAM ou CRAM respeitando o espaço de 14 bits.
         void incrementAddress();
