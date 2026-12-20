@@ -1,6 +1,8 @@
 #include "Window.h"
 #include "FullscreenController.h"
 #include "DisplayMenu.h"
+#include "ProfileMenu.h"
+#include <iostream>
 #include "VideoLayout.h"
 #include "VideoPresenter.h"
 #include "FileManager.h"
@@ -38,6 +40,9 @@ namespace R2SEGA8::Window
     {
         Callbacks callbacks;
         FileManager files;
+        std::optional<ProfileStore> profiles;
+        std::filesystem::path gameProfile;
+        bool gameAutoLoad = false;
         KeyboardConfig keyboardConfig;
         R2Keyboard::KeyboardDialog keyboardDialog;
         std::unique_ptr<DebugWindow> debugger;
@@ -201,6 +206,105 @@ namespace R2SEGA8::Window
                 title = std::move(next);
             }
         }
+        Profile captureProfile() const
+        {
+            Profile profile;
+            profile.execution = callbacks.executionSettings();
+            profile.audio = callbacks.audioSettings();
+            profile.keys = keyboardDialog.mapping();
+            for (unsigned i = 0; i < profile.joystick.size(); ++i)
+                profile.joystick[i] = callbacks.playerUsesJoystick(i);
+            profile.scale = displayScale;
+            profile.shader = shader;
+            profile.fullscreen = fullscreen;
+            profile.resolution = fullscreenController.selected();
+            return profile;
+        }
+
+        bool confirmRestart(const Profile &profile) const
+        {
+            if (gameProfile.empty() || !callbacks.consoleProfileAvailable() ||
+                callbacks.executionSettings().consoleProfile == profile.execution.consoleProfile)
+                return true;
+            const SDL_MessageBoxButtonData buttons[] = {
+                {SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT, 0, "Cancel"}, {0, 1, "Restart"}};
+            const SDL_MessageBoxData dialog{SDL_MESSAGEBOX_WARNING, window, "Console Region",
+                                            "Changing the region restarts the game. Unsaved progress will be lost.", 2, buttons, nullptr};
+            int choice = -1;
+            return SDL_ShowMessageBox(&dialog, &choice) && choice == 1;
+        }
+
+        void applyProfile(const Profile &profile)
+        {
+            callbacks.setExecutionSettings(profile.execution);
+            callbacks.setAudioSettings(profile.audio);
+            keyboardDialog.setMapping(profile.keys);
+            callbacks.setKeyboardMapping(profile.keys);
+            for (unsigned i = 0; i < profile.joystick.size(); ++i)
+                callbacks.setPlayerJoystick(i, profile.joystick[i]);
+            shader = profile.shader;
+            if (profile.resolution < 0)
+                fullscreenController.selectDesktop();
+            else
+                fullscreenController.select(window, profile.resolution);
+            pendingDisplayScale = profile.scale;
+            pendingFullscreen = profile.fullscreen;
+            std::cout << "Profile applied\n";
+        }
+
+        void perform(ProfileCommand command)
+        {
+            if (!profiles || command.action == ProfileAction::None)
+                return;
+            try
+            {
+                const auto path = command.game ? gameProfile : profiles->emulatorPath();
+                if (command.action == ProfileAction::ToggleAuto)
+                {
+                    auto prefs = profiles->preferences();
+                    auto &flag = command.game ? prefs.game : prefs.emulator;
+                    flag = !flag;
+                    profiles->setPreferences(prefs);
+                    return;
+                }
+                if (path.empty())
+                    return;
+                if (command.action == ProfileAction::ToggleState)
+                {
+                    if (command.game)
+                    {
+                        profiles->setGameAutoLoad(path, !gameAutoLoad);
+                        gameAutoLoad = !gameAutoLoad;
+                    }
+                    else
+                    {
+                        auto prefs = profiles->preferences();
+                        prefs.autoLoad = !prefs.autoLoad;
+                        profiles->setPreferences(prefs);
+                    }
+                }
+                else if (command.action == ProfileAction::Save)
+                    profiles->save(path, captureProfile());
+                else if (command.action == ProfileAction::Restore)
+                {
+                    if (const auto profile = profiles->restore(path); profile && confirmRestart(*profile))
+                        applyProfile(*profile);
+                }
+                else if (command.action == ProfileAction::Delete)
+                    profiles->erase(path);
+                else if (command.action == ProfileAction::Defaults)
+                {
+                    const Profile defaults;
+                    if (confirmRestart(defaults))
+                        applyProfile(defaults);
+                }
+            }
+            catch (const std::exception &error)
+            {
+                std::cerr << "Profiles: " << error.what() << '\n';
+            }
+        }
+
         // Encaminha ações e consultas ao seletor, sem inicializar recursos nativos.
         explicit Impl(Callbacks handlers, DisplaySize size)
             : callbacks(std::move(handlers)),
@@ -208,8 +312,32 @@ namespace R2SEGA8::Window
                     {
                         if (!callbacks.openRom)
                             throw std::runtime_error("ROM loading callback is not configured.");
-                         const auto name = cartridge.path().filename().u8string();
-                         callbacks.openRom(std::move(cartridge), type);
+                        const auto name = cartridge.path().filename().u8string();
+                        std::filesystem::path path;
+                        std::optional<Profile> profile;
+                        if (profiles)
+                        {
+                            path = profiles->gamePath(type, cartridge);
+                            if (profiles->preferences().game)
+                                profile = profiles->restore(path);
+                        }
+                        // A Engine precisa da região antes de construir a placa. Só publica as
+                        // demais preferências depois que a nova ROM tiver sido aceita.
+                        const auto settings = profile ? profile->execution :
+                            (callbacks.executionSettings ? callbacks.executionSettings() : Common::ExecutionSettings{});
+                        callbacks.openRom(std::move(cartridge), type, settings);
+                        gameProfile = std::move(path);
+                        if (profile)
+                            applyProfile(*profile);
+                        if (profiles)
+                        {
+                            gameAutoLoad = profiles->gameAutoLoad(gameProfile);
+                            if ((profiles->preferences().autoLoad || gameAutoLoad) && callbacks.autoLoadLastState)
+                            {
+                                if (const auto slot = callbacks.autoLoadLastState())
+                                    stateSlot = slot;
+                            }
+                        }
                         // Atualiza somente após a aplicação confirmar o carregamento sem lançar exceção.
                         romName = name;
                         updateTitle(); }),
@@ -244,6 +372,8 @@ namespace R2SEGA8::Window
                 callbacks.unload();
                 if (callbacks.hasRom())
                     return;
+                gameProfile.clear();
+                gameAutoLoad = false;
                 romName.clear();
                 updateTitle();
             }
@@ -332,7 +462,15 @@ namespace R2SEGA8::Window
         ImGui::NewFrame();
         state.menuHeight = ImGui::GetFrameHeight();
         ImGui::EndFrame();
-        state.resizeDisplay(state.displayScale);
+        if (!state.callbacks.profileDirectory.empty())
+        {
+            state.profiles.emplace(state.callbacks.profileDirectory);
+            if (state.profiles->preferences().emulator)
+                state.perform({ProfileAction::Restore, false});
+        }
+        state.resizeDisplay(state.pendingDisplayScale ? std::exchange(state.pendingDisplayScale, 0u) : state.displayScale);
+        if (state.pendingFullscreen != Impl::Fullscreen::None)
+            state.setFullscreen(std::exchange(state.pendingFullscreen, Impl::Fullscreen::None));
         state.updateTitle();
         state.debugger = std::make_unique<DebugWindow>(state.callbacks, state.window);
     }
@@ -435,6 +573,14 @@ namespace R2SEGA8::Window
                 event.key.key == SDLK_PAUSE && !(event.key.mod & (SDL_KMOD_CTRL | SDL_KMOD_ALT | SDL_KMOD_SHIFT | SDL_KMOD_GUI)) &&
                 state.callbacks.togglePause && state.callbacks.hasRom && state.callbacks.hasRom())
                 state.callbacks.togglePause();
+            if (ownEvent && event.type == SDL_EVENT_KEY_DOWN && !event.key.repeat && state.profiles &&
+                (event.key.mod & SDL_KMOD_CTRL) && (event.key.mod & SDL_KMOD_SHIFT) &&
+                !(event.key.mod & (SDL_KMOD_ALT | SDL_KMOD_GUI)) && !state.files.isOpen() &&
+                (event.key.key == SDLK_E || event.key.key == SDLK_G))
+            {
+                state.perform({ProfileAction::Save, event.key.key == SDLK_G});
+                continue;
+            }
             if (ownEvent && state.fullscreen != Impl::Fullscreen::None && event.type == SDL_EVENT_KEY_DOWN && !event.key.repeat &&
                 event.key.key == SDLK_ESCAPE)
             {
@@ -534,6 +680,16 @@ namespace R2SEGA8::Window
                         ImGui::EndMenu();
                     }
                     ImGui::Separator();
+                    if (state.profiles)
+                    {
+                        const bool global = state.profiles->preferences().autoLoad;
+                        if (ImGui::MenuItem("Auto-load Last Save-State (Global)", nullptr, global))
+                            state.perform({ProfileAction::ToggleState, false});
+                        if (ImGui::MenuItem("Auto-load Last Save-State (Current Game)", nullptr, state.gameAutoLoad,
+                                            loaded && !global && !state.gameProfile.empty()))
+                            state.perform({ProfileAction::ToggleState, true});
+                        ImGui::Separator();
+                    }
                     if (ImGui::BeginMenu("Recent Files", !state.files.recentFiles().empty()))
                     {
                         const auto &recent = state.files.recentFiles();
@@ -552,8 +708,11 @@ namespace R2SEGA8::Window
                         state.requestExit();
                     ImGui::EndMenu();
                 }
+
+                // Menu Display
                 drawDisplayMenu({state.callbacks, state.fullscreenController, state.window, state.displayScale,
                                  state.pendingDisplayScale, state.pendingFullscreen, state.shader});
+
                 if (ImGui::BeginMenu("Audio", state.callbacks.audioSettings && state.callbacks.setAudioSettings))
                 {
                     auto settings = state.callbacks.audioSettings();
@@ -634,21 +793,6 @@ namespace R2SEGA8::Window
                     }
                     ImGui::EndMenu();
                 }
-                if (ImGui::BeginMenu("Debug"))
-                {
-                    if (ImGui::MenuItem("Disassembler", nullptr, state.debugger && state.debugger->isOpen()))
-                    {
-                        if (state.debugger->isOpen())
-                            state.debugger->close();
-                        else
-                        {
-                            state.debugger->open();
-                            if (state.callbacks.debugOpen)
-                                state.callbacks.debugOpen();
-                        }
-                    }
-                    ImGui::EndMenu();
-                }
                 if (ImGui::BeginMenu("Hacks", state.callbacks.executionSettings && state.callbacks.setExecutionSettings))
                 {
                     auto settings = state.callbacks.executionSettings();
@@ -677,9 +821,29 @@ namespace R2SEGA8::Window
                         state.callbacks.setExecutionSettings(settings);
                     ImGui::BeginDisabled(!settings.cpuOverclockEnabled);
                     ImGui::SetNextItemWidth(150.0f);
-                    if (ImGui::SliderFloat("CPU Multiplier", &settings.cpuMultiplier, 1.0f, 2.0f, "%.2fx"))
+                    if (ImGui::SliderFloat("CPU Multiplier", &settings.cpuMultiplier, 1.0f, 2.0f, "%.2fx", ImGuiSliderFlags_AlwaysClamp))
                         state.callbacks.setExecutionSettings(settings);
                     ImGui::EndDisabled();
+                    ImGui::EndMenu();
+                }
+
+                // Menu Profiles
+                if (state.profiles)
+                    state.perform(drawProfileMenu(*state.profiles, state.gameProfile));
+
+                if (ImGui::BeginMenu("Debug"))
+                {
+                    if (ImGui::MenuItem("Disassembler", nullptr, state.debugger && state.debugger->isOpen()))
+                    {
+                        if (state.debugger->isOpen())
+                            state.debugger->close();
+                        else
+                        {
+                            state.debugger->open();
+                            if (state.callbacks.debugOpen)
+                                state.callbacks.debugOpen();
+                        }
+                    }
                     ImGui::EndMenu();
                 }
                 if (ImGui::BeginMenu("About"))
