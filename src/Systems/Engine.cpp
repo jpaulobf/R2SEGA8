@@ -1,4 +1,5 @@
 #include "Engine.h"
+#include "EmulationWorker.h"
 #include "Audio.h"
 #include "BoardFactory.h"
 #include "Core/Audio/SN76489/SN76489.h"
@@ -458,7 +459,7 @@ int R2SEGA8::Systems::Engine::run()
                               input.isFastForwardPressed() && timedBoard();
             auto nextMode = fast ? LoopMode::FastForward : executionSettings.vsync && !minimized ? LoopMode::VSync
                                                                                                  : LoopMode::Hardware;
-            if (nextMode == loopMode)
+            if (nextMode == loopMode && !resetTiming)
                 return;
             if (!window.setVSync(nextMode == LoopMode::VSync))
             {
@@ -500,8 +501,10 @@ int R2SEGA8::Systems::Engine::run()
             std::cerr << "Input: Gamepads unavailable: " << SDL_GetError() << '\n';
         constexpr auto sramInterval = std::chrono::seconds(5);
         auto nextSramCheck = Clock::now() + sramInterval;
+        Systems::EmulationWorker worker;
         while (running)
         {
+            bool presented = false;
             if (!window.processEvents())
                 break;
             synchronizeLoop();
@@ -545,45 +548,64 @@ int R2SEGA8::Systems::Engine::run()
                     }
                     else
                     {
-                        if (executionSettings.rewindEnabled && board->supportsSaveState())
+                        const auto advance = [&]
                         {
-                            if (!rewind.configured())
-                                rewind.configure(board->clockFrequency(), board->cyclesPerFrame(), executionSettings.rewindLevel);
-                            if (rewind.captureDue())
-                                rewind.push(board->saveRewindState());
-                        }
-                        if (!debugActive || (breakpoints.empty() && !debugPauseRequested))
+                            if (executionSettings.rewindEnabled && board->supportsSaveState())
+                            {
+                                if (!rewind.configured())
+                                    rewind.configure(board->clockFrequency(), board->cyclesPerFrame(), executionSettings.rewindLevel);
+                                if (rewind.captureDue())
+                                    rewind.push(board->saveRewindState());
+                            }
+                            if (!debugActive || (breakpoints.empty() && !debugPauseRequested))
+                            {
+                                board->runCycles(board->cyclesPerFrame());
+                                debugSkipBreakpoint = false;
+                            }
+                            else
+                            {
+                                const auto cycles = board->cpuCyclesFor(board->cyclesPerFrame());
+                                for (std::uint64_t i = 0; i < cycles; ++i)
+                                {
+                                    auto &cpu = board->cpu();
+                                    if (cpu.instructionBoundary())
+                                    {
+                                        if (debugPauseRequested || (!debugSkipBreakpoint && breakpoints.count(cpu.state().pc)))
+                                        {
+                                            debugPaused = true;
+                                            debugPauseRequested = false;
+                                            resetAudio = resetTiming = true;
+                                            break;
+                                        }
+                                        debugSkipBreakpoint = false;
+                                    }
+                                    cpu.tick();
+                                }
+                            }
+                            if (!debugPaused)
+                                board->takeAudio(audioSamples);
+                        };
+                        // Só o último quadro do lote se sobrepõe à apresentação.
+                        const bool last = frame + 1 == framesPerBatch || (!fast && pacer.deadline() > now);
+                        if (last && !debugActive && !window.isMinimized())
                         {
-                            board->runCycles(board->cyclesPerFrame());
-                            debugSkipBreakpoint = false;
+                            presented = true;
+                            const bool advanced = worker.duringPresentation(advance, [&](auto start)
+                                                                            { window.render([&]
+                                                                                            {
+                                    if (running && !resetTiming && !debugActive && timedBoard())
+                                        start(); }); });
+                            if (!advanced)
+                                break;
                         }
                         else
-                        {
-                            const auto cycles = board->cpuCyclesFor(board->cyclesPerFrame());
-                            for (std::uint64_t i = 0; i < cycles; ++i)
-                            {
-                                auto &cpu = board->cpu();
-                                if (cpu.instructionBoundary())
-                                {
-                                    if (debugPauseRequested || (!debugSkipBreakpoint && breakpoints.count(cpu.state().pc)))
-                                    {
-                                        debugPaused = true;
-                                        debugPauseRequested = false;
-                                        resetAudio = resetTiming = true;
-                                        break;
-                                    }
-                                    debugSkipBreakpoint = false;
-                                }
-                                cpu.tick();
-                            }
-                        }
+                            advance();
                         if (debugPaused)
                         {
                             synchronizePause();
                             break;
                         }
                         frameCounter.record(Clock::now());
-                        board->takeAudio(audioSamples);
                         // O PSG continua avançando no fast-forward; apenas a saída PCM é descartada.
                         if (loopMode != LoopMode::FastForward && !audio.submit(audioSamples.data(), audioSamples.size(), board->audioChannels()))
                         {
@@ -600,7 +622,8 @@ int R2SEGA8::Systems::Engine::run()
                 tryFlushSram(true);
                 nextSramCheck = Clock::now() + sramInterval;
             }
-            window.render();
+            if (!presented)
+                window.render();
             synchronizeLoop();
             resetRuntime();
             if (loopMode != LoopMode::Hardware)
