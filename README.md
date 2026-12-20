@@ -122,6 +122,12 @@ Both start off and can be saved together or separately in either profile.
 Try each effect separately before combining them. Some intentional textures
 also form checkerboards. Changing these filters clears the rewind history.
 
+**Display > Render** switches between Software, DirectX 11, OpenGL and Vulkan
+without restarting the game. Available choices depend on SDL and your hardware.
+Manual selections are saved in `resources/renderer.ini`. Emulator and game
+profiles can override the renderer for the session. If a driver fails to start,
+R2SEGA8 falls back to Software.
+
 **Display > Console Region** selects Auto, NTSC or PAL for Master System. Auto
 uses PAL for ROM filenames tagged Europe or Australia and NTSC otherwise.
 Changing the profile restarts the loaded Master System game. PAL runs at about
