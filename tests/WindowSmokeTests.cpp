@@ -633,11 +633,12 @@ int main()
             };
             callbacks.lightPhaser = [&](int x, int y, bool trigger)
             { phaserX = x; phaserY = y; phaserTrigger = trigger; };
-            callbacks.openRom = [&](R2SEGA8::Core::Cartridge cartridge, auto type)
+            callbacks.openRom = [&](R2SEGA8::Core::Cartridge cartridge, auto type, const auto &settings)
             {
                 ++attempts;
                 if (rejectLoad)
                     throw std::runtime_error("Load rejected by application callback");
+                executionSettings = settings;
                 loadedPath = cartridge.path();
                 if (cartridge.rom().empty())
                     throw std::runtime_error("ROM callback received an empty image");

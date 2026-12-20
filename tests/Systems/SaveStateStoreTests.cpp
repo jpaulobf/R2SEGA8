@@ -116,7 +116,9 @@ int main()
         Systems::SaveStateStore store(fixture.directory / "saves");
         board.writeMemory(0xc000, 0x42);
         const auto first = board.saveState();
+        check(!store.latestSlot(board), "No slot expected before first save");
         store.save(board, 1);
+        check(store.latestSlot(board) == 1 && !store.latestSlot(other), "Latest slot must be isolated by ROM");
         check(std::filesystem::exists(fixture.directory / "saves" / "1-af63bc4c8601b62c.slot1.state"),
               "Existing save state file names must remain compatible");
         const auto occupiedTemporary = fixture.directory / "saves" / "1-af63bc4c8601b62c.slot1.state.tmp";
@@ -148,6 +150,13 @@ int main()
         board.writeMemory(0xc000, 0x77);
         const auto second = board.saveState();
         store.save(board, 2);
+        const auto firstSlot = fixture.directory / "saves" / "1-af63bc4c8601b62c.slot1.state";
+        const auto secondSlot = fixture.directory / "saves" / "1-af63bc4c8601b62c.slot2.state";
+        const auto past = std::filesystem::file_time_type::clock::now() - std::chrono::hours(1);
+        std::filesystem::last_write_time(firstSlot, past);
+        check(store.latestSlot(board) == 2, "Most recently saved slot must win");
+        std::filesystem::last_write_time(secondSlot, past - std::chrono::hours(1));
+        check(store.latestSlot(board) == 1, "Slot number must not decide recency");
         check(store.load(board, 1) == first && store.load(board, 2) == second, "Slots must preserve their own state");
         store.save(board, 1);
         check(store.load(board, 1) == second, "Saving again must replace the previous state");
