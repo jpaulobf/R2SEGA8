@@ -58,6 +58,12 @@ namespace R2SEGA8::Window
                     settings.bilinearFilterEnabled = false;
                 context.callbacks.setExecutionSettings(settings);
             }
+            ImGui::Separator();
+            if (ImGui::MenuItem("Smooth Dithering", nullptr, &settings.smoothDithering, configurable))
+                context.callbacks.setExecutionSettings(settings);
+            if (ImGui::MenuItem("Enable Transparency", nullptr, &settings.enableTransparency, configurable))
+                context.callbacks.setExecutionSettings(settings);
+            ImGui::Separator();
             if (ImGui::MenuItem("Scanlines", nullptr, &settings.scanlinesEnabled, configurable))
                 context.callbacks.setExecutionSettings(settings);
             if (ImGui::BeginMenu("Scanline Levels", configurable && settings.scanlinesEnabled))
