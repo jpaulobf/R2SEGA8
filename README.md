@@ -33,12 +33,58 @@ closing it resumes only if you did not pause manually.
 ROM extensions are case-insensitive. Automatic identification of `.bin` files
 is pending.
 
+## Save states
+
 For SG-1000, Master System and Game Gear, use **File > Save State** (**F5**)
 and **File > Load State** (**F6**). Select one of three per-ROM slots in
 **File > Save State Slot**. Master System states require the same NTSC/PAL
 console profile used when saving. Save states require version 5 on Master
 System, version 2 on Game Gear and version 1 on SG-1000. Rewind is available
 for all three systems.
+
+### Auto-load Last Save-State
+
+Open **File** and look below **Save State Slot**. Both options start off and
+are independent of profile Auto-Restore.
+
+- **Auto-load Last Save-State (Global)** resumes every game.
+- **Auto-load Last Save-State (Current Game)** resumes only the loaded ROM.
+  This option is disabled when no ROM is loaded or Global is on. Turning
+  Global off brings back each game's saved choice.
+
+Changes are saved immediately. Per-game preferences survive profile deletion.
+
+When enabled, opening a ROM applies its settings first, then loads the most
+recently modified of the three save slots and selects that slot. If the
+latest state is missing, invalid or incompatible, the game starts normally. No new
+state is created on exit. Reset does not trigger auto-load.
+
+## Profiles
+
+Use **Profiles > Emulator Profile** for one global setup, or **Profiles >
+Game Profile** for a setup tied to the current ROM. Each save replaces the
+previous snapshot of display, audio, input and hack settings. You can also
+save in fullscreen with **Ctrl+Shift+E** (emulator) or **Ctrl+Shift+G** (game).
+
+Both **Auto-Restore** options start off. The emulator profile applies at
+startup and a matching game profile applies when opening a ROM. A missing
+or invalid game profile leaves the current settings in place. Manual restore
+remains available with Auto-Restore enabled. A manual region change that
+restarts a Master System game asks for confirmation.
+
+**Restore Factory Defaults** resets the current settings and keeps saved
+profiles. **Delete Profile** removes the global snapshot and turns off both
+**Auto-Restore Emulator Profile** and global **Auto-load Last Save-State**.
+**Delete Game Profile** removes only that game's snapshot.
+Both leave the current session unchanged. After global deletion, the next
+startup uses the usual defaults. Restoring a profile never writes to
+`resources/keyboard.ini`.
+
+Profiles are stored in the SDL preferences folder under `profiles`
+(`%APPDATA%\R2SEGA8\R2SEGA8\profiles` on Windows). Game profiles use the
+same system ID and ROM hash as saves. Check the console for errors. Saving
+again replaces an incompatible or damaged profile. See the
+[profile maintenance guide](docs/Profiles.md) for format changes.
 
 ## In-game saves
 
