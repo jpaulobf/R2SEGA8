@@ -44,6 +44,7 @@ namespace R2SEGA8::Window
             SDL_DestroyTexture(shaderTexture);
         videoTexture = shaderTexture = nullptr;
         shaderPipeline.reset();
+        initializedShader = DisplayShader::None;
     }
 
     void VideoPresenter::draw(FrameView frame, SDL_Window *window, SDL_Renderer *renderer, DisplaySize nativeSize,
