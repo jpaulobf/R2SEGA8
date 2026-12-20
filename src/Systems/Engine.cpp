@@ -49,6 +49,7 @@ namespace
         board->setSpriteUnlimited(execution.unlimitedSpritesEnabled);
         board->setCPUOverclock(execution.cpuOverclockEnabled, execution.cpuMultiplier);
         board->setRenderLayers(execution.renderSprites, execution.renderTiles);
+        board->setVideoFilters(execution.smoothDithering, execution.enableTransparency);
         return board;
     }
 
@@ -336,7 +337,8 @@ int R2SEGA8::Systems::Engine::run()
         { return frameCounter.fps(); };
         callbacks.setExecutionSettings = [&](const R2SEGA8::Common::ExecutionSettings &settings)
         {
-            if (settings.rewindEnabled != executionSettings.rewindEnabled || settings.rewindLevel != executionSettings.rewindLevel)
+            if (settings.rewindEnabled != executionSettings.rewindEnabled || settings.rewindLevel != executionSettings.rewindLevel ||
+                settings.smoothDithering != executionSettings.smoothDithering || settings.enableTransparency != executionSettings.enableTransparency)
                 rewind.clear();
             if (settings.cpuOverclockEnabled != executionSettings.cpuOverclockEnabled || settings.cpuMultiplier != executionSettings.cpuMultiplier)
                 rewind.clear();
@@ -353,6 +355,7 @@ int R2SEGA8::Systems::Engine::run()
                 board->setSpriteUnlimited(settings.unlimitedSpritesEnabled);
                 board->setCPUOverclock(settings.cpuOverclockEnabled, settings.cpuMultiplier);
                 board->setRenderLayers(settings.renderSprites, settings.renderTiles);
+                board->setVideoFilters(settings.smoothDithering, settings.enableTransparency);
             }
         };
         callbacks.frame = [&]() -> R2SEGA8::Window::FrameView
@@ -547,7 +550,7 @@ int R2SEGA8::Systems::Engine::run()
                             if (!rewind.configured())
                                 rewind.configure(board->clockFrequency(), board->cyclesPerFrame(), executionSettings.rewindLevel);
                             if (rewind.captureDue())
-                                rewind.push(board->saveState());
+                                rewind.push(board->saveRewindState());
                         }
                         if (!debugActive || (breakpoints.empty() && !debugPauseRequested))
                         {

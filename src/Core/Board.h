@@ -64,6 +64,8 @@ namespace R2SEGA8::Core
 
         // Controla somente a apresentação das camadas, sem alterar o hardware emulado.
         virtual void setRenderLayers(bool, bool) {}
+        virtual void setVideoFilters(bool, bool) {}
+        virtual std::vector<std::uint8_t> saveRewindState() const { return saveState(); }
 
         // Recebe intenções lógicas do jogador; placas sem controles implementados ignoram a atualização.
         virtual void setButtons(unsigned, Common::ButtonMask) {}

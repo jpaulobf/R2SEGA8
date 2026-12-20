@@ -18,6 +18,8 @@ namespace R2SEGA8::Common
         bool integerScaling = true;
         bool bilinearFilterEnabled = false;
         bool pixelArtEnabled = true;
+        bool smoothDithering = false;
+        bool enableTransparency = false;
         bool scanlinesEnabled = false;
         bool cropLeftEnabled = false;
         unsigned scanlineLevel = 5;
