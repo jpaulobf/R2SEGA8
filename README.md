@@ -12,8 +12,8 @@ scratch in C++, developed alongside R2NES / R2BOY.
 - **Master System** games have run well in extensive gameplay tests.
   The [compatibility list](COMPATIBILITY_LIST.md) currently covers only a
   small part of that testing.
-- **Game Gear** emulation supports stereo PSG audio. The games tested so far
-  have run without reported issues, and basic compatibility testing continues.
+- **Game Gear** emulation supports stereo PSG audio. See the
+  [compatibility list](COMPATIBILITY_LIST.md#jogos---game-gear) for test results and known issues.
 
 ## Opening a ROM
 
