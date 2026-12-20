@@ -111,7 +111,18 @@ Turn it off to fill more of the available area with fractional scaling.
 **Fullscreen Stretched** always fills the screen.
 Maximizing is allowed. Manual resizing is blocked.
 
-**Display > Console Profile** selects Auto, NTSC or PAL for Master System. Auto
+Master System and Game Gear games in Mode 4 support two optional effects.
+Both start off and can be saved together or separately in either profile.
+
+- **Display > Smooth Dithering** averages alternating background colors in
+  checkerboards made of single pixels or horizontal pairs.
+- **Display > Enable Transparency** blends a checkerboard sprite with the
+  background behind it, or a priority tile with a sprite underneath.
+
+Try each effect separately before combining them. Some intentional textures
+also form checkerboards. Changing these filters clears the rewind history.
+
+**Display > Console Region** selects Auto, NTSC or PAL for Master System. Auto
 uses PAL for ROM filenames tagged Europe or Australia and NTSC otherwise.
 Changing the profile restarts the loaded Master System game. PAL runs at about
 49.70 Hz. **Display > VSync** is enabled by default and synchronizes presentation
