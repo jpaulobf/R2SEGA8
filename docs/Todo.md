@@ -66,13 +66,14 @@ quando a funcionalidade estiver implementada e testada.
 
 ### Filtros de vídeo do R2MEGA
 
-Na próxima revisão de funcionalidades da família R2, adaptar os dois efeitos
-para Master System e Game Gear em Mode 4. Avaliar o SG-1000 separadamente.
+Os dois efeitos estão disponíveis no Master System e no Game Gear em Mode 4.
 
-- [ ] **Display > Smooth Dithering** — Suavizar padrões de cores alternadas em pixels individuais ou pares horizontais, preservando textos, grades e texturas intencionais.
-- [ ] **Display > Enable Transparency** — Detectar malhas de pixels opacos e transparentes (*mesh*). Preservar as cores e prioridades antes da composição no VDP para misturar as camadas quando o fundo estiver disponível.
-- [ ] Deixar os filtros desligados por padrão, permitir o uso separado ou combinado e salvar as opções em Emulator Profile e Game Profile.
-- [ ] Aplicar os efeitos apenas à imagem apresentada. Preservar os pixels originais usados pelo Light Phaser e validar shaders, rewind e save states.
+- [ ] Avaliar o SG-1000 separadamente.
+
+- [x] **Display > Smooth Dithering** — Suavizar padrões de cores alternadas em pixels individuais ou pares horizontais, preservando textos, grades e texturas intencionais.
+- [x] **Display > Enable Transparency** — Detectar malhas de pixels opacos e transparentes (*mesh*). Preservar as cores e prioridades antes da composição no VDP para misturar as camadas quando o fundo estiver disponível.
+- [x] Deixar os filtros desligados por padrão, permitir o uso separado ou combinado e salvar as opções em Emulator Profile e Game Profile.
+- [x] Aplicar os efeitos apenas à imagem apresentada. Preservar os pixels originais usados pelo Light Phaser e validar shaders, rewind e save states.
 - [ ] Comparar capturas com e sem os filtros em cenas com água, sombras e gradientes. Conferir se os detalhes dos sprites e do cenário continuam legíveis.
 
 ## Fase 3 — Fidelidade ao hardware

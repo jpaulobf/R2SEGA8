@@ -28,12 +28,16 @@ Os caminhos são relativos à pasta `profiles` das preferências SDL.
 O identificador do jogo combina o sistema escolhido e o FNV-1a de 64 bits do
 conteúdo descompactado da ROM. O nome externo do arquivo não interfere.
 
-| Arquivo | Finalidade | Versão inicial |
+| Arquivo | Finalidade | Versão atual |
 | --- | --- | --- |
-| `emulator.ini` | Configurações globais salvas pelo usuário | 1 |
-| `games/<id>.ini` | Configurações completas da ROM | 1 |
+| `emulator.ini` | Configurações globais salvas pelo usuário | 2 |
+| `games/<id>.ini` | Configurações completas da ROM | 2 |
 | `preferences.ini` | Dois Auto-Restore e Auto-load Last Save-State global | 1 |
 | `autoload/<id>.ini` | Preferência de auto-load da ROM | 1 |
+
+A versão 2 acrescenta **Smooth Dithering** e **Enable Transparency**. O
+emulador ainda lê perfis da versão 1 com os dois filtros desligados. O
+próximo salvamento explícito grava a versão 2.
 
 ### Auto-load no menu File
 
