@@ -1,4 +1,5 @@
 #include "Window/ProfileStore.h"
+#include "Systems/EmulationWorker.h"
 #include "Common/Hash.h"
 #include "Window/Window.h"
 #include <chrono>
@@ -83,6 +84,7 @@ namespace
         saved.audio.channels[3] = {false, 67};
         saved.keys[1][9] = SDLK_Q;
         saved.joystick[1] = true;
+        saved.renderer = 2;
         saved.scale = 5;
         saved.resolution = 3;
         saved.shader = Window::DisplayShader::ScaleFX;
@@ -95,7 +97,7 @@ namespace
                   loaded->execution.rewindLevel == Common::RewindLevel::Precise &&
                   loaded->keys == saved.keys && loaded->joystick == saved.joystick &&
                   !loaded->audio.channels[3].enabled && loaded->audio.channels[3].volume == 67 &&
-                  loaded->scale == 5 && loaded->resolution == 3 && loaded->shader == saved.shader &&
+                  loaded->renderer == 2 && loaded->scale == 5 && loaded->resolution == 3 && loaded->shader == saved.shader &&
                   loaded->fullscreen == saved.fullscreen,
               "Incomplete profile round trip");
         saved.execution.scanlineLevel = 23;
@@ -109,19 +111,25 @@ namespace
             rejected = true;
         }
         check(rejected && store.restore(path).has_value(), "Invalid save replaced previous profile");
-        // The previous format omitted the two filters.
-        std::ifstream input(path, std::ios::binary);
-        std::string legacy, line;
-        while (std::getline(input, line) && line.find("checksum=") != 0)
-            if (line.find("smoothDithering=") != 0 && line.find("enableTransparency=") != 0)
-                legacy += (line == "version=2" ? "version=1" : line) + "\n";
-        input.close();
-        const auto hash = Common::fnv1a64(reinterpret_cast<const std::uint8_t *>(legacy.data()), legacy.size());
-        std::ofstream(path, std::ios::binary) << legacy << "checksum=" << hash << "\n";
-        loaded = store.restore(path);
-        check(loaded && !loaded->execution.smoothDithering && !loaded->execution.enableTransparency &&
-                  loaded->execution.scanlineLevel == 25,
-              "Legacy profile should load with both filters off");
+        for (int version : {2, 1})
+        {
+            std::ifstream input(path, std::ios::binary);
+            std::string legacy, line;
+            while (std::getline(input, line) && line.find("checksum=") != 0)
+            {
+                if (line.find("renderer=") == 0 || (version == 1 &&
+                                                    (line.find("smoothDithering=") == 0 || line.find("enableTransparency=") == 0)))
+                    continue;
+                legacy += (line.find("version=") == 0 ? "version=" + std::to_string(version) : line) + "\n";
+            }
+            input.close();
+            const auto hash = Common::fnv1a64(reinterpret_cast<const std::uint8_t *>(legacy.data()), legacy.size());
+            std::ofstream(path, std::ios::binary) << legacy << "checksum=" << hash << "\n";
+            loaded = store.restore(path);
+            check(loaded && loaded->renderer == -1 && loaded->execution.smoothDithering == (version == 2) &&
+                      loaded->execution.enableTransparency == (version == 2) && loaded->execution.scanlineLevel == 25,
+                  "Legacy display settings lost");
+        }
         std::ofstream(path, std::ios::app) << "extra";
         check(!store.restore(path), "Checksum failed to reject corruption");
         std::ofstream(path) << "version=99\n";
@@ -133,6 +141,147 @@ namespace
         store.setPreferences(prefs);
         store.erase(path);
         check(!store.preferences().autoLoad, "Delete must clear global auto-load even with Auto-Restore off");
+    }
+
+    template <class Advance>
+    void chooseRenderer(Window::Window &window, const char *label, Systems::EmulationWorker &worker, Advance advance)
+    {
+        const auto present = [&](auto start)
+        { window.render(start); };
+        const auto *main = ImGui::FindWindowByName("R2SEGA8");
+        const auto bar = ImHashStr("##MenuBar", 0, main->ID);
+        ImGui::ActivateItemByID(ImHashStr("Display", 0, bar));
+        check(!worker.duringPresentation(advance, present), "Menu did not suspend the worker");
+        const auto *menu = ImGui::FindWindowByName("###Menu_00");
+        check(menu && menu->Active, "Display menu unavailable");
+        ImGui::ActivateItemByID(ImHashStr("Render", 0, menu->ID));
+        window.render();
+        const auto *sub = ImGui::FindWindowByName("###Menu_01");
+        check(sub && sub->Active, "Render submenu unavailable");
+        ImGui::ActivateItemByID(ImHashStr(label, 0, sub->ID));
+        window.render();
+    }
+
+    SDL_Window *mainWindow()
+    {
+        int count = 0;
+        auto windows = SDL_GetWindows(&count);
+        check(windows && count == 1, "Missing or duplicate test window");
+        auto *native = windows[0];
+        SDL_free(windows);
+        return native;
+    }
+
+    // Opt-in hardware test. Run profile_tests --render-switches with a desktop.
+    void renderSwitches()
+    {
+        fs::create_directories("resources");
+        std::ofstream("resources/renderer.ini") << "software\n";
+        std::array<std::uint8_t, 256 * 192 * 4> pixels{};
+        Window::Callbacks callbacks;
+        callbacks.frame = [&]() -> Window::FrameView
+        { return {pixels.data(), 256, 192, 1024}; };
+        Window::Window window(std::move(callbacks), {256, 192});
+        window.open();
+        Systems::EmulationWorker worker;
+        const auto advance = [&]
+        {
+            pixels.fill(pixels.front() + 1);
+            for (std::size_t i = 3; i < pixels.size(); i += 4)
+                pixels[i] = 255;
+        };
+        const auto present = [&](auto start)
+        { window.render(start); };
+        window.processEvents();
+        window.render();
+        window.render();
+        unsigned failures = 0;
+        for (int pass = 0; pass < 3; ++pass)
+        {
+            if (pass == 2)
+            {
+                check(SDL_MaximizeWindow(mainWindow()) && SDL_SyncWindow(mainWindow()), "Maximize failed");
+                window.processEvents();
+                window.render();
+            }
+            for (int index : {2, 3, 0, 1, 0, 2, 0, 3, 0})
+            {
+                const auto &target = Window::renderBackends[index];
+                std::cout << "Selecting " << target.label << std::endl;
+                chooseRenderer(window, target.label, worker, advance);
+                check(window.processEvents() && window.setVSync(pass != 0), "Transition failed");
+                const std::string actual = SDL_GetRendererName(SDL_GetRenderer(mainWindow()));
+                std::cout << "Active " << actual << std::endl;
+                failures += actual != target.driver;
+                for (int i = 0; i < 5; ++i)
+                {
+                    const auto expected = pixels.front();
+                    check(window.processEvents() && worker.duringPresentation(advance, present), "Frame stalled");
+                    if (actual == "software")
+                    {
+                        auto *surface = SDL_GetWindowSurface(mainWindow());
+                        Uint8 red = 0;
+                        check(surface && SDL_ReadSurfacePixel(surface, surface->w / 2, surface->h / 2, &red, nullptr, nullptr, nullptr) && red == expected, "Software frame did not update");
+                    }
+                }
+                if (pass == 2)
+                    check(SDL_GetWindowFlags(mainWindow()) & SDL_WINDOW_MAXIMIZED, "Maximized state lost");
+            }
+        }
+        check(!failures, "Not all requested drivers were active");
+    }
+
+    void rendererAndWorker()
+    {
+        fs::create_directories("resources");
+        std::ofstream("resources/renderer.ini") << "opengl\n";
+        std::array<std::uint8_t, 8 * 8 * 4> pixels{};
+        Window::Callbacks callbacks;
+        callbacks.frame = [&]() -> Window::FrameView
+        { return {pixels.data(), 8, 8, 32}; };
+        Window::Window window(std::move(callbacks), {256, 192});
+        window.open();
+        window.processEvents();
+        window.render();
+        const auto preference = []
+        {
+            std::string name;
+            std::ifstream("resources/renderer.ini") >> name;
+            return name;
+        };
+        check(preference() == "software", "Dummy driver must recover from unavailable OpenGL");
+        std::ofstream("resources/renderer.ini") << "invalid\n";
+        Systems::EmulationWorker worker;
+        std::thread::id thread;
+        const auto advance = [&]
+        { thread = std::this_thread::get_id(); pixels[0]++; };
+        const auto present = [&](auto start)
+        { window.render(start); };
+        check(worker.duringPresentation(advance, present) && pixels[0] == 1 &&
+                  thread != std::this_thread::get_id(),
+              "Frame did not run on the worker");
+        chooseRenderer(window, "Software", worker, advance);
+        check(window.processEvents() && preference() == "software", "Manual renderer selection lost");
+        window.render();
+        try
+        {
+            worker.duringPresentation([]
+                                      { throw std::logic_error("worker"); }, present);
+            check(false, "Missing worker failure");
+        }
+        catch (const std::logic_error &)
+        {
+        }
+        try
+        {
+            worker.duringPresentation(advance, [](auto start)
+                                      { start(); throw std::logic_error("present"); });
+        }
+        catch (const std::logic_error &)
+        {
+        }
+        check(pixels[0] == 2 && worker.duringPresentation(advance, present) && pixels[0] == 3,
+              "Presentation failure left a pending job");
     }
 
     enum class Session
@@ -209,11 +358,7 @@ namespace
             toggleAutoLoad(window, false);
             check(Window::ProfileStore(directory).preferences().autoLoad, "Global auto-load must work without a ROM");
             toggleAutoLoad(window, false);
-            int count = 0;
-            auto windows = SDL_GetWindows(&count);
-            check(windows && count == 1, "Missing test window");
-            auto *native = windows[0];
-            SDL_free(windows);
+            auto *native = mainWindow();
             const auto shortcut = [&](SDL_Keycode key, SDL_Keymod mod)
             {
                 SDL_Event event{};
@@ -228,11 +373,25 @@ namespace
             shortcut(SDLK_F, SDL_KMOD_CTRL);
             shortcut(SDLK_E, SDL_KMOD_CTRL | SDL_KMOD_SHIFT);
             auto full = store.restore(store.emulatorPath());
-            check(full && full->fullscreen == Window::FullscreenMode::Aspect, "Fullscreen profile save failed");
+            check(full && full->renderer == 0 && full->fullscreen == Window::FullscreenMode::Aspect, "Fullscreen profile save failed");
             shortcut(SDLK_ESCAPE, 0);
             option(window, false, "Restore Profile");
             check(SDL_GetWindowFlags(native) & SDL_WINDOW_FULLSCREEN, "Fullscreen restore failed");
             shortcut(SDLK_ESCAPE, 0);
+            const auto priorWindow = SDL_GetWindowID(native);
+            full->renderer = 2;
+            full->fullscreen = Window::FullscreenMode::None;
+            full->execution.smoothDithering = full->execution.enableTransparency = true;
+            store.save(store.emulatorPath(), *full);
+            option(window, false, "Restore Profile");
+            check(window.processEvents() && window.setVSync(true), "Renderer switch broke VSync");
+            window.render();
+            native = mainWindow();
+            check(SDL_GetWindowID(native) != priorWindow, "Fallback reused the previous native window");
+            check(active.execution.smoothDithering && active.execution.enableTransparency &&
+                      std::string(SDL_GetRendererName(SDL_GetRenderer(native))) == "software",
+                  "Software fallback lost display filters");
+            active.execution.smoothDithering = active.execution.enableTransparency = false;
             active.audio.master.volume = 61;
             active.joystick[0] = true;
             option(window, false, "Save Profile");
@@ -318,11 +477,17 @@ namespace
     }
 }
 
-int main()
+int main(int argc, char **argv)
 {
     try
     {
         Fixture fixture;
+        if (argc == 2 && std::string(argv[1]) == "--render-switches")
+        {
+            renderSwitches();
+            return 0;
+        }
+        rendererAndWorker();
         for (auto file : {"one.sms", "renamed.sms", "one.gg"})
             std::ofstream(file) << "one";
         std::ofstream("other.sms") << "other";
