@@ -1084,8 +1084,14 @@ namespace
                     write(vdp, 0x2020 + row * 4, 1, {0xff});
                 }
                 write(vdp, 0x3800 + 3 * 64 + 8 * 2, 1, {0, 0x10, 1, 0});
-                write(vdp, 0x3f00, 1, {23, 23, 0xd0});
-                write(vdp, 0x3f80, 1, {48, 0, 64, 1});
+                // Third sprite: a minimal 4x2 or 6x2 mesh and an isolated row.
+                const unsigned span = pattern == 0xaa ? 4 : 6;
+                const unsigned bits = 0xffu << (8 - span);
+                write(vdp, 0x2040, 1, {static_cast<std::uint8_t>(pattern & bits)});
+                write(vdp, 0x2044, 1, {static_cast<std::uint8_t>(~pattern & bits)});
+                write(vdp, 0x2050, 1, {static_cast<std::uint8_t>(pattern)});
+                write(vdp, 0x3f00, 1, {23, 23, 23, 0xd0});
+                write(vdp, 0x3f80, 1, {48, 0, 64, 1, 80, 2});
                 reg(vdp, 1, 0x40);
                 auto initial = std::make_unique<SegaVDP::Snapshot>();
                 vdp.snapshot(*initial);
@@ -1106,6 +1112,14 @@ namespace
                 pixel(vdp, x + gap, y, 127, 127, 0);
                 pixel(vdp, x + 16, y, 0, 127, 127);
                 pixel(vdp, x + 16 + gap, y, 0, 127, 127);
+                for (unsigned row = 0; row < 2; ++row)
+                    for (unsigned col = 0; col < span; ++col)
+                    {
+                        const bool blue = bool(pattern & (0x80u >> col)) != bool(row);
+                        pixel(vdp, x + 32 + col, y + row, blue ? 0 : 127, 127, blue ? 127 : 0);
+                    }
+                pixel(vdp, x + 32, y + 4, 0, 255, 0);
+                pixel(vdp, x + 32 + gap, y + 4, 255, 0, 0);
                 vdp.setVideoFilters(true, true);
                 pixel(vdp, x, y, 63, 127, 63);
                 pixel(vdp, x + gap, y, 63, 127, 63);
