@@ -4,6 +4,14 @@ Todas as mudanças notáveis do R2SEGA8 são documentadas aqui.
 
 ## Em desenvolvimento
 
+- Adicionado **Display > Render** com Software, DirectX 11, OpenGL e Vulkan.
+  Cada troca recria a janela nativa para evitar falhas na passagem de
+  OpenGL para Vulkan e no retorno ao Software.
+  A escolha manual persiste entre sessões. Os perfis de emulador e jogo
+  agora incluem o renderizador e continuam aceitando as versões 1 e 2.
+- A emulação do próximo quadro pode ocorrer em paralelo à apresentação
+  do quadro anterior pela SDL.
+
 - Adicionados Smooth Dithering e Enable Transparency ao menu Display para
   Master System e Game Gear em Mode 4. Os filtros podem ser combinados e
   salvos por jogo ou globalmente. Perfis da versão 1 continuam compatíveis.
