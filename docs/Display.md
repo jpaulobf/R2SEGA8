@@ -1,17 +1,42 @@
 # Apresentação da janela
 
-A janela principal apresenta somente o vídeo e os menus File, Display, Audio e Hacks.
+A janela principal apresenta o vídeo e os menus File, Display, Audio, Input, Hacks, Profiles, Debug e About.
 Cartridge ROM e System RAM não são consultados nem desenhados nessa tela.
 O callback `memory`, os tipos neutros de consulta e o desenho hexadecimal
 foram preservados em `Window::MemoryInspector` para futuras janelas de Debug.
 
 ## Perfil do console
 
-`Display > Console Profile` seleciona Auto, NTSC ou PAL para o Master System.
+`Display > Console Region` seleciona Auto, NTSC ou PAL para o Master System.
 Auto usa PAL para nomes de ROM iniciados por `(Europe` ou `(Australia` na
 indicação regional e NTSC nos demais casos. Trocar o perfil com um jogo de
 Master System carregado reinicia a máquina. O menu fica desabilitado com
 SG-1000 ou Game Gear carregado. Sem ROM, o menu permite escolher a preferência.
+
+## Filtros de Mode 4
+
+No Master System e no Game Gear, **Display > Smooth Dithering** suaviza
+xadrezes de duas cores no fundo. **Display > Enable Transparency** mistura
+a cor de uma malha com a camada atrás dela em proporções iguais. O VDP
+captura a cor do fundo e do sprite antes de resolver a prioridade. Assim,
+cada pixel da malha pode revelar uma cor diferente. Em tiles prioritários
+o efeito só se aplica onde há um sprite por baixo.
+
+Os dois filtros procuram duas linhas consecutivas em fases opostas,
+com pelo menos quatro pixels por linha para pontos individuais (4 × 2)
+ou seis para pares horizontais (6 × 2). A busca acompanha o scroll
+horizontal do fundo. A arte
+intencional pode formar o mesmo padrão. Os dois filtros começam desligados
+e podem ser selecionados por jogo. SG-1000 e modos legados não são afetados.
+
+A composição visual ocorre antes do recorte do Game Gear, da escala e dos
+shaders. O Light Phaser usa a imagem original. Ao ativar o primeiro filtro,
+a captura começa nos próximos pixels emulados. Se o jogo estiver pausado,
+retome a execução para obter um quadro completo.
+
+Os save states em disco mantêm o quadro original e o formato anterior.
+O rewind guarda o quadro apresentado. Alterar a seleção de filtros limpa o
+histórico para evitar a reprodução de quadros com a configuração anterior.
 
 ## VSync e avanço rápido
 
