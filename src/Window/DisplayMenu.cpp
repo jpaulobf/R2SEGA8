@@ -28,6 +28,20 @@ namespace R2SEGA8::Window
             ImGui::Separator();
             if (ImGui::MenuItem("VSync", nullptr, &settings.vsync, configurable))
                 context.callbacks.setExecutionSettings(settings);
+            if (ImGui::BeginMenu("Render"))
+            {
+                auto &render = context.render;
+                for (int i = 0; i < static_cast<int>(renderBackends.size()); ++i)
+                    if (ImGui::MenuItem(renderBackends[i].label, nullptr, render.active == i, render.available[i]))
+                    {
+                        render.pending = i;
+                        render.persist = true;
+                    }
+                if (render.fallback)
+                    ImGui::TextDisabled("Renderer unavailable. Using Software.");
+                ImGui::EndMenu();
+            }
+            ImGui::Separator();
             if (ImGui::MenuItem("Integer Scaling", nullptr, &settings.integerScaling, configurable))
                 context.callbacks.setExecutionSettings(settings);
             ImGui::Separator();
@@ -58,7 +72,6 @@ namespace R2SEGA8::Window
                     settings.bilinearFilterEnabled = false;
                 context.callbacks.setExecutionSettings(settings);
             }
-            ImGui::Separator();
             if (ImGui::MenuItem("Smooth Dithering", nullptr, &settings.smoothDithering, configurable))
                 context.callbacks.setExecutionSettings(settings);
             if (ImGui::MenuItem("Enable Transparency", nullptr, &settings.enableTransparency, configurable))

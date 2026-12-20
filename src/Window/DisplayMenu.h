@@ -2,6 +2,9 @@
 
 #include "Callbacks.h"
 #include "FullscreenController.h"
+#include <array>
+#include <optional>
+#include <string_view>
 
 namespace R2SEGA8::Window
 {
@@ -21,6 +24,26 @@ namespace R2SEGA8::Window
         Aspect
     };
 
+    struct RenderBackend
+    {
+        const char *label;
+        const char *driver;
+    };
+
+    // Ordem persistida nos perfis desde a versão 3.
+    inline constexpr std::array renderBackends{
+        RenderBackend{"Software", "software"}, RenderBackend{"DirectX", "direct3d11"},
+        RenderBackend{"OpenGL", "opengl"}, RenderBackend{"Vulkan", "vulkan"}};
+
+    struct RendererSelection
+    {
+        int active = -1;
+        std::array<bool, renderBackends.size()> available{};
+        std::optional<int> pending;
+        bool persist = false;
+        bool fallback = false;
+    };
+
     struct DisplayMenuContext
     {
         Callbacks &callbacks;
@@ -30,6 +53,7 @@ namespace R2SEGA8::Window
         unsigned &pendingScale;
         FullscreenMode &pendingFullscreen;
         DisplayShader &shader;
+        RendererSelection &render;
     };
 
     void drawDisplayMenu(DisplayMenuContext context);

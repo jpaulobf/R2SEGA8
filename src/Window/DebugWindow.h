@@ -31,6 +31,7 @@ namespace R2SEGA8::Window
         
         // Posiciona a janela de depuração ao lado da janela principal.
         void snapToParent();
+        void setParent(SDL_Window *parent);
 
     private:
         struct Impl;

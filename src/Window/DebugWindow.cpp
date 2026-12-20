@@ -88,6 +88,12 @@ namespace R2SEGA8::Window
         ImGui::SetCurrentContext(previous);
         snapToParent();
     }
+    void DebugWindow::setParent(SDL_Window *parent)
+    {
+        impl_->parent = parent;
+        snapToParent();
+    }
+
     void DebugWindow::snapToParent()
     {
         auto &s = *impl_;
