@@ -4,6 +4,10 @@ Todas as mudanças notáveis do R2SEGA8 são documentadas aqui.
 
 ## Em desenvolvimento
 
+- Adicionados Smooth Dithering e Enable Transparency ao menu Display para
+  Master System e Game Gear em Mode 4. Os filtros podem ser combinados e
+  salvos por jogo ou globalmente. Perfis da versão 1 continuam compatíveis.
+
 - A Z80 agenda diretamente os cinco T-states internos de JR quando o
   salto é tomado e o ciclo de porta de IN A,(n) e OUT (n),A. Isso evita
   repetir a decodificação após a leitura do operando.
