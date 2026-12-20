@@ -46,10 +46,11 @@ namespace R2SEGA8::Window
     // Contrato da interface: ações e consultas são atendidas pelo chamador.
     struct Callbacks
     {
-        using OpenRom = std::function<void(Core::Cartridge, Common::SystemType)>;
+        using FileSelection = std::function<void(Core::Cartridge, Common::SystemType)>;
 
         // Entrega a imagem já lida com o sistema da extensão; falhas mantêm o diálogo aberto.
-        OpenRom openRom;
+        std::function<void(Core::Cartridge, Common::SystemType, const Common::ExecutionSettings &)> openRom;
+        std::filesystem::path profileDirectory;
 
         // Consulta a presença de uma ROM para habilitar as ações de execução.
         std::function<bool()> hasRom;
@@ -62,6 +63,9 @@ namespace R2SEGA8::Window
 
         // Lê o estado
         std::function<void(unsigned)> loadState;
+
+        // Retorna o slot restaurado ou zero quando a abertura deve seguir normalmente.
+        std::function<unsigned()> autoLoadLastState;
 
         // Solicita a reinicialização completa da máquina com a ROM atual.
         std::function<void()> reset;
