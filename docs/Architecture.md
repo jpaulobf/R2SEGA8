@@ -103,6 +103,14 @@ O vídeo segue o mesmo contrato: a `Board` oferece `Core::VideoFrame`, e a
 copia os bytes RGBA para uma textura SDL e usa filtro nearest, sem incluir
 tipos do núcleo. A textura é atualizada antes das ações do seletor de ROMs.
 
+A thread principal executa SDL e ImGui. Depois da cópia da imagem e das
+ações da interface, `Window::render` pode disparar o `EmulationWorker`.
+Enquanto a SDL apresenta a textura, a thread auxiliar emula o último quadro
+do lote e coleta seu áudio. A principal espera a conclusão antes de enviar o
+áudio, gravar SRAM ou voltar a consultar a placa, inclusive se a apresentação
+falhar. Rewind e depuração continuam na thread principal. A troca de
+renderizador ocorre entre apresentações, durante `processEvents`.
+
 O teste da janela também usa callbacks com dados de apresentação e vincula
 somente a biblioteca de interface; seus cenários não precisam do núcleo.
 

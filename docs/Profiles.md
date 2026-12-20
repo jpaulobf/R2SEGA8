@@ -14,7 +14,7 @@ estrutura e sempre representam uma configuração completa.
       áudio faz a compilação acusar mudanças na quantidade de membros. Revisar também
       alterações de ordem, enumerações, resoluções, canais e teclas.
 - [ ] Se o formato ou o significado de um campo mudar, incrementar `profileVersion`.
-      Os índices de shaders, resoluções e modos são persistidos. Reordená-los também
+      Os índices de renderizadores, shaders, resoluções e modos são persistidos. Reordená-los também
       exige revisão. Os arquivos de preferências têm versões próprias.
 - [ ] Em `tests/ProfileTests.cpp`, salvar um valor diferente do padrão, alterar a sessão
       e confirmar o valor após restaurar. Verificar os dois perfis, os padrões de fábrica
@@ -30,14 +30,18 @@ conteúdo descompactado da ROM. O nome externo do arquivo não interfere.
 
 | Arquivo | Finalidade | Versão atual |
 | --- | --- | --- |
-| `emulator.ini` | Configurações globais salvas pelo usuário | 2 |
-| `games/<id>.ini` | Configurações completas da ROM | 2 |
+| `emulator.ini` | Configurações globais salvas pelo usuário | 3 |
+| `games/<id>.ini` | Configurações completas da ROM | 3 |
 | `preferences.ini` | Dois Auto-Restore e Auto-load Last Save-State global | 1 |
 | `autoload/<id>.ini` | Preferência de auto-load da ROM | 1 |
 
 A versão 2 acrescenta **Smooth Dithering** e **Enable Transparency**. O
 emulador ainda lê perfis da versão 1 com os dois filtros desligados. O
-próximo salvamento explícito grava a versão 2.
+próximo salvamento explícito grava a versão 3, que acrescenta o renderizador.
+Perfis das versões 1 e 2 mantêm o renderizador em uso. O campo `renderer`
+segue a ordem de `renderBackends` em `DisplayMenu.h`. O valor -1 preserva
+o driver atual. **Restore Factory Defaults** pede a seleção automática da SDL.
+Restaurar perfis ou padrões mantém a preferência manual de `resources/renderer.ini`.
 
 ### Auto-load no menu File
 

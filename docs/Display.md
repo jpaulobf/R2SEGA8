@@ -38,6 +38,28 @@ Os save states em disco mantêm o quadro original e o formato anterior.
 O rewind guarda o quadro apresentado. Alterar a seleção de filtros limpa o
 histórico para evitar a reprodução de quadros com a configuração anterior.
 
+## Renderizador
+
+Em **Display > Render**, logo abaixo de **VSync**, escolha Software, DirectX
+11, OpenGL ou Vulkan. A SDL informa quais drivers estão disponíveis. Se um
+driver falhar ao iniciar, o emulador usa Software e registra o erro no console.
+A troca mantém a ROM em execução, recria a janela nativa e as texturas e
+reaplica o VSync. A nova janela evita que o formato de pixel do OpenGL
+interfira na criação da superfície do Vulkan ou na apresentação em Software.
+Uma falha de inicialização permite tentar o mesmo driver de novo pelo menu.
+
+A escolha manual fica em `resources/renderer.ini`. Sem preferência, a SDL
+escolhe o driver inicial. A variável `SDL_RENDER_DRIVER` tem prioridade na
+inicialização, inclusive sobre o perfil automático do emulador. Depois disso,
+restaurar um perfil ou abrir uma ROM com perfil automático pode trocar o
+renderizador da sessão.
+
+Para testar as trocas no Windows com os quatro drivers disponíveis, execute
+`build\profile_tests.exe --render-switches` em uma sessão gráfica. O teste
+usa preferências temporárias e uma imagem sintética. Ele percorre 27 trocas
+pelo menu, verifica o driver ativo e confere os pixels em Software. A suíte
+padrão usa o driver de vídeo virtual da SDL.
+
 ## VSync e avanço rápido
 
 `Display > VSync` fica abaixo da seleção de perfil.
