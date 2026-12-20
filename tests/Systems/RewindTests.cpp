@@ -74,13 +74,14 @@ namespace
             board = std::make_unique<Core::GameGear>(::R2SEGA8::Tests::loadCartridge(path));
         else
             board = std::make_unique<Core::SG1000>(::R2SEGA8::Tests::loadCartridge(path));
+        board->setVideoFilters(true, true);
         Systems::RewindBuffer history;
         history.configure(board->clockFrequency(), board->cyclesPerFrame(), Common::RewindLevel::Precise);
         for (unsigned frame = 0; frame < 4; ++frame)
         {
             board->writeMemory(0xc000, static_cast<std::uint8_t>(frame));
             if (history.captureDue())
-                history.push(board->saveState());
+                history.push(board->saveRewindState());
             board->runCycles(board->cyclesPerFrame());
         }
         history.beginRewind();

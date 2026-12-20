@@ -27,6 +27,7 @@ namespace
         using namespace R2SEGA8;
         auto source = std::make_unique<Core::MasterSystem>(Tests::loadCartridge(path), pal);
         auto target = std::make_unique<Core::MasterSystem>(Tests::loadCartridge(path), pal);
+        source->setVideoFilters(true, true);
         source->setLightPhaser(true, 2, 0, false);
         source->output(0xbf, 4);
         source->output(0xbf, 0x80);

@@ -417,6 +417,17 @@ namespace
         ++expectedChanges;
         if (settings.pixelArtEnabled || changes != expectedChanges || !hasVideoTexture(8, 8))
             throw std::runtime_error("Disabling Pixel Art must restore nearest filtering");
+        if (settings.smoothDithering || settings.enableTransparency)
+            throw std::runtime_error("Mode 4 filters must start disabled");
+        menuOption(window, "Display", "Smooth Dithering");
+        menuOption(window, "Display", "Enable Transparency");
+        if (!settings.smoothDithering || !settings.enableTransparency)
+            throw std::runtime_error("Mode 4 filters must work together");
+        menuOption(window, "Display", "Smooth Dithering");
+        if (settings.smoothDithering || !settings.enableTransparency)
+            throw std::runtime_error("Disabling dithering must preserve transparency");
+        menuOption(window, "Display", "Enable Transparency");
+        expectedChanges += 4;
         if (settings.scanlinesEnabled || settings.scanlineLevel != 5)
             throw std::runtime_error("Scanlines must start disabled at 5%");
         menuOption(window, "Display", "Scanlines");

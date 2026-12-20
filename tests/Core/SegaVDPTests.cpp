@@ -1027,6 +1027,99 @@ namespace
         return bytes;
     }
 
+    void thinSkyDithering()
+    {
+        auto sms = std::make_unique<SegaVDP>();
+        normalTables(*sms);
+        reg(*sms, 0, 4);
+        write(*sms, 0x3f00, 1, {0xd0});
+        write(*sms, 0, 3, {0, 0x10}); // Black and dark blue.
+        // Two isolated bands: four alternating dots, then a full tile.
+        write(*sms, 4, 1, {0xa0});
+        write(*sms, 8, 1, {0x50});
+        write(*sms, 16, 1, {0xaa});
+        write(*sms, 20, 1, {0x55});
+        write(*sms, 28, 1, {0xaa}); // A single line must retain its detail.
+        sms->setVideoFilters(true, false);
+        reg(*sms, 1, 0x40);
+        sms->runMasterTicks(SegaVDP::MasterTicksPerFrame);
+        for (unsigned x = 0; x < 8; ++x)
+        {
+            for (unsigned y : {1u, 2u})
+                pixel(*sms, x, y, 0, 0, x < 4 ? 42 : 0);
+            pixel(*sms, x, 3, 0, 0, 0);
+            for (unsigned y : {4u, 5u})
+                pixel(*sms, x, y, 0, 0, 42);
+            pixel(*sms, x, 7, 0, 0, x % 2 ? 0 : 85);
+        }
+    }
+
+    void mode4Filters()
+    {
+        for (auto model : {SegaVDP::Model::MasterSystem, SegaVDP::Model::GameGear})
+            for (unsigned pattern : {0xaau, 0xccu})
+            {
+                auto instance = std::make_unique<SegaVDP>(model);
+                auto &vdp = *instance;
+                const bool gg = model == SegaVDP::Model::GameGear;
+                const unsigned x = gg ? 0 : 48, y = gg ? 0 : 24;
+                normalTables(vdp);
+                reg(vdp, 0, 4);
+                if (gg)
+                {
+                    write(vdp, 0, 3, {15, 0, 0, 15});
+                    write(vdp, 34, 3, {240, 0});
+                }
+                else
+                {
+                    write(vdp, 0, 3, {3, 48});
+                    write(vdp, 17, 3, {12});
+                }
+                for (unsigned row = 0; row < 8; ++row)
+                {
+                    const auto mask = static_cast<std::uint8_t>(row & 1 ? ~pattern : pattern);
+                    write(vdp, row * 4, 1, {mask});
+                    write(vdp, 32 + row * 4, 1, {0xaa}); // Stripes, not a checkerboard.
+                    write(vdp, 0x2000 + row * 4, 1, {mask});
+                    write(vdp, 0x2020 + row * 4, 1, {0xff});
+                }
+                write(vdp, 0x3800 + 3 * 64 + 8 * 2, 1, {0, 0x10, 1, 0});
+                write(vdp, 0x3f00, 1, {23, 23, 0xd0});
+                write(vdp, 0x3f80, 1, {48, 0, 64, 1});
+                reg(vdp, 1, 0x40);
+                auto initial = std::make_unique<SegaVDP::Snapshot>();
+                vdp.snapshot(*initial);
+                vdp.runMasterTicks(SegaVDP::MasterTicksPerFrame);
+                const auto reference = videoState(vdp);
+                const unsigned gap = pattern == 0xaa ? 1 : 2;
+                pixel(vdp, x, y, 0, 255, 0);
+                pixel(vdp, x + gap, y, 255, 0, 0);
+                vdp.restore(*initial);
+                vdp.setVideoFilters(true, false);
+                vdp.runMasterTicks(SegaVDP::MasterTicksPerFrame);
+                pixel(vdp, x + 8, y, 127, 0, 127);
+                pixel(vdp, x, y, 0, 255, 0);
+                pixel(vdp, x + 24, y + 3, 0, 0, 255);
+                vdp.setVideoFilters(false, true);
+                pixel(vdp, x + 8, y, 0, 0, 255);
+                pixel(vdp, x, y, 0, 127, 127);
+                pixel(vdp, x + gap, y, 127, 127, 0);
+                pixel(vdp, x + 16, y, 0, 127, 127);
+                pixel(vdp, x + 16 + gap, y, 0, 127, 127);
+                vdp.setVideoFilters(true, true);
+                pixel(vdp, x, y, 63, 127, 63);
+                pixel(vdp, x + gap, y, 63, 127, 63);
+                check(videoState(vdp) == reference, "Presentation filters changed the emulated state");
+                vdp.snapshot(*initial, true);
+                vdp.restore(*initial);
+                pixel(vdp, x, y, 63, 127, 63);
+                vdp.runMasterTicks(SegaVDP::MasterTicksPerFrame);
+                vdp.setVideoFilters(false, false);
+                pixel(vdp, x, y, 0, 255, 0);
+                pixel(vdp, x + gap, y, 255, 0, 0);
+            }
+    }
+
     void mode4Slots()
     {
         for (auto model : {SegaVDP::Model::MasterSystem, SegaVDP::Model::GameGear})
@@ -1207,6 +1300,8 @@ int main()
         sms1DisplayResume();
         lightPhaserSnapshot();
         midTileWrites();
+        thinSkyDithering();
+        mode4Filters();
         mode4Slots();
         midLinePaletteAndMasks();
         sms1TableMasks();

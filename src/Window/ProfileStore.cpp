@@ -17,10 +17,10 @@ namespace R2SEGA8::Window
     {
         // Uma única lista define a ordem, os nomes e os limites de leitura e gravação.
         template <class Field>
-        void fields(Profile &p, Field field)
+        void fields(Profile &p, Field field, int version)
         {
             // A decomposição exige revisão ao adicionar campos em ExecutionSettings.
-            auto &[region, vsync, integer, bilinear, pixelArt, scanlines, crop, level,
+            auto &[region, vsync, integer, bilinear, pixelArt, dithering, transparency, scanlines, crop, level,
                    fast, rewind, rewindLevel, sprites, overclock, multiplier, renderSprites,
                    renderTiles, invert, phaser, yb, by] = p.execution;
             field("region", region, 0, 2);
@@ -28,6 +28,11 @@ namespace R2SEGA8::Window
             field("integerScaling", integer);
             field("bilinear", bilinear);
             field("pixelArt", pixelArt);
+            if (version >= 2)
+            {
+                field("smoothDithering", dithering);
+                field("enableTransparency", transparency);
+            }
             field("scanlines", scanlines);
             field("crop", crop);
             field("scanlineLevel", level, 5, 25);
@@ -140,14 +145,17 @@ namespace R2SEGA8::Window
                 body << name << '=' << static_cast<double>(target) << '\n';
             };
             // Alterações do perfil não devem invalidar preferências independentes.
-            constexpr int profileVersion = 1;
+            constexpr int profileVersion = 2;
             constexpr int preferencesVersion = 1;
             constexpr int gamePreferencesVersion = 1;
             constexpr int expected = std::is_same_v<T, Profile> ? profileVersion : std::is_same_v<T, ProfilePreferences> ? preferencesVersion
                                                                                                                          : gamePreferencesVersion;
             int version = expected;
-            field("version", version, expected, expected);
-            fields(value, field);
+            field("version", version, 1, expected);
+            if constexpr (std::is_same_v<T, Profile>)
+                fields(value, field, version);
+            else
+                fields(value, field);
             const auto bytes = body.str() + checksum(body.str());
             if (reading)
             {
