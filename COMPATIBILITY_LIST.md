@@ -144,8 +144,33 @@ Use **1 estrela** se a ROM não abrir ou se o teste confirmar que ela não chega
 | Cosmic Spacehead | USA, Europe | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
 | Crystal Warriors | USA, Europe | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
 | CutThroat Island | USA | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| David Robinson's Supreme Court (Auto Demo) | USA | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Deep Duck Trouble Starring Donald Duck | USA, Europe | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Defenders of Oasis | USA, Europe | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Desert Speedtrap Starring Road Runner and Wile E. Coyote | USA, Brazil | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Desert Strike - Return to the Gulf | USA | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Devilish | USA | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Donald no Magical World (En,Ja) | Japan | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Double Dragon | USA, Europe | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Dr. Robotnik's Mean Bean Machine | USA, Europe | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Dragon - The Bruce Lee Story | USA | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Dragon Crystal | USA, Europe | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Dynamite Headdy | USA, Europe | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Earthworm Jim | USA | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Ecco - The Tides of Time | USA, Europe, Brazil | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Ecco the Dolphin | USA, Europe, Brazil | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Evander Holyfield's 'Real Deal' Boxing | USA, Europe | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| F1 - World Championship Edition | Europe | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| F1 ~ Formula One | USA, Europe | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| F-15 Strike Eagle | USA, Europe | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Fantasy Zone | USA, Brazil | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
 | Fatal Fury Special | USA | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| FIFA International Soccer | USA, Europe | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
 | FIFA Soccer 96 (En,Fr,De,Es) | USA, Europe | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Foreman for Real | Japan, USA | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Frank Thomas Big Hurt Baseball | USA | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Fred Couples Golf | USA | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Frogger (Proto) | USA | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
 | Hook | USA | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
 | Krusty's Fun House | USA, Europe | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
 | Ristar ~ Ristar - The Shooting Star | World | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
