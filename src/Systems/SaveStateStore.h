@@ -19,6 +19,9 @@ namespace R2SEGA8::Systems
         // Lê os bytes do slot da ROM para posterior validação pela placa.
         std::vector<std::uint8_t> load(const Core::Board &board, unsigned slot) const;
 
+        // Zero indica que nenhum dos três slots existe para esta ROM.
+        unsigned latestSlot(const Core::Board &board) const;
+
         // SRAM sem cabeçalho, independente dos slots e do caminho da ROM.
         void loadSram(Core::Cartridge &cartridge, Common::SystemType type) const;
         void flushSram(Core::Board &board) const;

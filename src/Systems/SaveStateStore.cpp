@@ -154,6 +154,25 @@ namespace R2SEGA8::Systems
         writeAtomic(destination, board.saveState());
     }
 
+    unsigned SaveStateStore::latestSlot(const Core::Board &board) const
+    {
+        unsigned latest = 0;
+        std::filesystem::file_time_type newest{};
+        for (unsigned slot = 1; slot <= 3; ++slot)
+        {
+            const auto file = path(board, slot);
+            if (!std::filesystem::is_regular_file(file))
+                continue;
+            const auto modified = std::filesystem::last_write_time(file);
+            if (!latest || modified > newest)
+            {
+                latest = slot;
+                newest = modified;
+            }
+        }
+        return latest;
+    }
+
     void SaveStateStore::loadSram(Core::Cartridge &cartridge, Common::SystemType type) const
     {
         if (type != Common::SystemType::MasterSystem && type != Common::SystemType::GameGear)
