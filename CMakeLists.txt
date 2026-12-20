@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(R2SEGA8 VERSION 0.7.0 LANGUAGES C CXX)
+project(R2SEGA8 VERSION 0.7.1 LANGUAGES C CXX)
 set_source_files_properties(src/Window/Window.cpp PROPERTIES COMPILE_DEFINITIONS "R2_APP_VERSION=\"${PROJECT_VERSION}\"")
 
 if(MSVC)
@@ -25,6 +25,7 @@ add_library(r2sega8_core STATIC
     src/Core/CPU/Z80/Z80Clock.cpp
     src/Core/VDP/TMS9918/TMS9918.cpp
     src/Core/VDP/SegaVDP/SegaVDP.cpp
+    src/Core/VDP/SegaVDP/Mode4Filters.cpp
     src/Common/RomFile.cpp
     src/Core/Cartridge/Cartridge.cpp
     src/Core/Cartridge/SegaMapper.cpp
