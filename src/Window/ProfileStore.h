@@ -17,6 +17,7 @@ namespace R2SEGA8::Window
         DisplayShader shader = DisplayShader::None;
         FullscreenMode fullscreen = FullscreenMode::None;
         int resolution = -1;
+        int renderer = -1;
     };
 
     struct ProfilePreferences

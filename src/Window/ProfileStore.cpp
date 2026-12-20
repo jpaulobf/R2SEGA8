@@ -50,6 +50,8 @@ namespace R2SEGA8::Window
             field("by", by);
             if ((bilinear && pixelArt) || level % 5 || invert + yb + by > 1)
                 throw std::runtime_error("Conflicting profile settings");
+            if (version >= 3)
+                field("renderer", p.renderer, -1, renderBackends.size() - 1);
             field("scale", p.scale, 1, 5);
             field("shader", p.shader, 0, static_cast<int>(DisplayShader::ScaleFX));
             field("fullscreen", p.fullscreen, 0, 2);
@@ -145,7 +147,7 @@ namespace R2SEGA8::Window
                 body << name << '=' << static_cast<double>(target) << '\n';
             };
             // Alterações do perfil não devem invalidar preferências independentes.
-            constexpr int profileVersion = 2;
+            constexpr int profileVersion = 3;
             constexpr int preferencesVersion = 1;
             constexpr int gamePreferencesVersion = 1;
             constexpr int expected = std::is_same_v<T, Profile> ? profileVersion : std::is_same_v<T, ProfilePreferences> ? preferencesVersion
