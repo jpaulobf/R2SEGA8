@@ -2,6 +2,8 @@
 #include "FullscreenController.h"
 #include "DisplayMenu.h"
 #include "ProfileMenu.h"
+#include "Systems/AtomicFile.h"
+#include <fstream>
 #include <iostream>
 #include "VideoLayout.h"
 #include "VideoPresenter.h"
@@ -48,6 +50,7 @@ namespace R2SEGA8::Window
         std::unique_ptr<DebugWindow> debugger;
         SDL_Window *window = nullptr;
         SDL_Renderer *renderer = nullptr;
+        RendererSelection backend;
         using Shader = DisplayShader;
         Shader shader = Shader::None;
         VideoPresenter videoPresenter;
@@ -216,6 +219,7 @@ namespace R2SEGA8::Window
                 profile.joystick[i] = callbacks.playerUsesJoystick(i);
             profile.scale = displayScale;
             profile.shader = shader;
+            profile.renderer = backend.active;
             profile.fullscreen = fullscreen;
             profile.resolution = fullscreenController.selected();
             return profile;
@@ -243,6 +247,11 @@ namespace R2SEGA8::Window
             for (unsigned i = 0; i < profile.joystick.size(); ++i)
                 callbacks.setPlayerJoystick(i, profile.joystick[i]);
             shader = profile.shader;
+            if (profile.renderer >= 0)
+            {
+                backend.pending = profile.renderer;
+                backend.persist = false;
+            }
             if (profile.resolution < 0)
                 fullscreenController.selectDesktop();
             else
@@ -296,7 +305,11 @@ namespace R2SEGA8::Window
                 {
                     const Profile defaults;
                     if (confirmRestart(defaults))
+                    {
                         applyProfile(defaults);
+                        backend.pending = -1; // Seleção automática da SDL para esta sessão.
+                        backend.persist = false;
+                    }
                 }
             }
             catch (const std::exception &error)
@@ -378,23 +391,186 @@ namespace R2SEGA8::Window
                 updateTitle();
             }
         }
-        // Libera somente os recursos cuja inicialização foi concluída.
-        ~Impl()
+        static int rendererIndex(std::string_view name)
         {
-            debugger.reset();
+            for (int i = 0; i < static_cast<int>(renderBackends.size()); ++i)
+                if (name == renderBackends[i].driver)
+                    return i;
+            return -1;
+        }
+
+        void detachResizeHook()
+        {
 #ifdef _WIN32
             if (resizeHook)
                 RemoveWindowSubclass(nativeWindow, fixedWindowProc, 1);
+            resizeHook = false;
 #endif
+        }
+
+        void attachResizeHook()
+        {
+#ifdef _WIN32
+            nativeWindow = static_cast<HWND>(SDL_GetPointerProperty(
+                SDL_GetWindowProperties(window), SDL_PROP_WINDOW_WIN32_HWND_POINTER, nullptr));
+            if (nativeWindow)
+            {
+                if (!SetWindowSubclass(nativeWindow, fixedWindowProc, 1, 0))
+                    throw std::runtime_error("Unable to install window sizing policy.");
+                resizeHook = true;
+            }
+#endif
+        }
+
+        void replaceRenderWindow()
+        {
+            // O formato de pixel do OpenGL e as superfícies de apresentação podem
+            // permanecer associados à janela nativa mesmo após SDL_DestroyRenderer.
+            const auto flags = SDL_GetWindowFlags(window);
+            const auto mode = fullscreen;
+            if (mode != Fullscreen::None)
+                setFullscreen(Fullscreen::None);
+            if (flags & SDL_WINDOW_MAXIMIZED)
+            {
+                SDL_RestoreWindow(window);
+                SDL_SyncWindow(window);
+            }
+            int width = fixedWidth, height = fixedHeight, x = 0, y = 0;
+            SDL_GetWindowSize(window, &width, &height);
+            const bool positioned = SDL_GetWindowPosition(window, &x, &y);
+            auto *replacement = SDL_CreateWindow(SDL_GetWindowTitle(window), width, height,
+                                                 SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY | SDL_WINDOW_HIDDEN);
+            if (!replacement)
+                throw std::runtime_error(SDL_GetError());
+            if (positioned)
+                SDL_SetWindowPosition(replacement, x, y);
+            SDL_DestroyWindow(window);
+            window = replacement;
+            SDL_ShowWindow(window);
+            if (flags & SDL_WINDOW_MAXIMIZED)
+                SDL_MaximizeWindow(window);
+            if (mode != Fullscreen::None)
+                setFullscreen(mode);
+            if (flags & SDL_WINDOW_MINIMIZED)
+                SDL_MinimizeWindow(window);
+            if (debugger)
+                debugger->setParent(window);
+        }
+
+        void destroyRenderer()
+        {
+            detachResizeHook();
             if (rendererReady)
                 ImGui_ImplSDLRenderer3_Shutdown();
             if (platformReady)
                 ImGui_ImplSDL3_Shutdown();
-            if (contextReady)
-                ImGui::DestroyContext();
+            rendererReady = platformReady = false;
             videoPresenter.release();
             if (renderer)
                 SDL_DestroyRenderer(renderer);
+            renderer = nullptr;
+            vsync = false;
+            backend.active = -1;
+        }
+
+        bool createRenderer(const char *driver)
+        {
+            renderer = SDL_CreateRenderer(window, driver);
+            if (!renderer)
+                return false;
+            const auto *selected = SDL_GetRendererName(renderer);
+            const std::string_view name = selected ? selected : "";
+            if (!SDL_SetRenderVSync(renderer, 0))
+                return false;
+            platformReady = ImGui_ImplSDL3_InitForSDLRenderer(window, renderer);
+            if (!platformReady)
+                return SDL_SetError("Unable to initialize the ImGui SDL3 backend.");
+            rendererReady = ImGui_ImplSDLRenderer3_Init(renderer);
+            if (!rendererReady)
+                return SDL_SetError("Unable to initialize the ImGui renderer backend.");
+            backend.active = rendererIndex(name);
+            attachResizeHook();
+            focused = (SDL_GetWindowFlags(window) & SDL_WINDOW_INPUT_FOCUS) != 0;
+            minimized = (SDL_GetWindowFlags(window) & SDL_WINDOW_MINIMIZED) != 0;
+            updateRefreshPeriod();
+            return true;
+        }
+
+        static constexpr auto rendererPath = "resources/renderer.ini";
+
+        void saveRenderer() const
+        {
+            if (backend.active < 0)
+                return;
+            try
+            {
+                const auto line = std::string(renderBackends[backend.active].driver) + '\n';
+                Systems::writeAtomicFile(rendererPath, {line.begin(), line.end()});
+            }
+            catch (const std::exception &error)
+            {
+                std::cerr << "Renderer preference: " << error.what() << '\n';
+            }
+        }
+
+        void selectRenderer(int requested, bool persist)
+        {
+            backend.fallback = false;
+            if (!renderer || requested != backend.active)
+            {
+                if (renderer)
+                {
+                    destroyRenderer();
+                    replaceRenderWindow();
+                }
+                const char *driver = requested < 0 ? nullptr : renderBackends[requested].driver;
+                if (!createRenderer(driver))
+                {
+                    const std::string error = SDL_GetError();
+                    destroyRenderer();
+                    if (requested == 0)
+                        throw std::runtime_error(error);
+                    // Uma tentativa parcial também pode deixar a janela incompatível.
+                    replaceRenderWindow();
+                    if (!createRenderer("software"))
+                        throw std::runtime_error(SDL_GetError());
+                    backend.fallback = true;
+                    std::cerr << "Renderer unavailable (" << error << "). Using Software.\n";
+                }
+                if (debugger)
+                    debugger->snapToParent();
+                if (debugger && callbacks.displayTransitionCompleted)
+                    callbacks.displayTransitionCompleted();
+            }
+            if (persist)
+                saveRenderer();
+        }
+
+        void initializeRenderer()
+        {
+            for (int i = 0; i < SDL_GetNumRenderDrivers(); ++i)
+                if (const auto *name = SDL_GetRenderDriver(i))
+                    if (const int index = rendererIndex(name); index >= 0)
+                        backend.available[index] = true;
+            std::ifstream config(rendererPath);
+            std::string saved;
+            std::getline(config, saved);
+            config.close();
+            if (!saved.empty() && saved.back() == '\r')
+                saved.pop_back();
+            const auto *hint = SDL_GetHint(SDL_HINT_RENDER_DRIVER);
+            const int preferred = hint && *hint ? -1 : rendererIndex(saved);
+            selectRenderer(preferred, false);
+            if (backend.fallback && preferred >= 0)
+                saveRenderer();
+        }
+
+        ~Impl()
+        {
+            debugger.reset();
+            destroyRenderer();
+            if (contextReady)
+                ImGui::DestroyContext();
             if (window)
                 SDL_DestroyWindow(window);
             if (sdlReady)
@@ -420,22 +596,6 @@ namespace R2SEGA8::Window
         if (!state.window)
             throw std::runtime_error(SDL_GetError());
         state.updateRefreshPeriod();
-#ifdef _WIN32
-        state.nativeWindow =
-            static_cast<HWND>(SDL_GetPointerProperty(SDL_GetWindowProperties(state.window), SDL_PROP_WINDOW_WIN32_HWND_POINTER, nullptr));
-        if (state.nativeWindow)
-        {
-            if (!SetWindowSubclass(state.nativeWindow, Impl::fixedWindowProc, 1, 0))
-                throw std::runtime_error("Unable to install window sizing policy.");
-            state.resizeHook = true;
-        }
-#endif
-        state.focused = (SDL_GetWindowFlags(state.window) & SDL_WINDOW_INPUT_FOCUS) != 0;
-        state.renderer = SDL_CreateRenderer(state.window, nullptr);
-        if (!state.renderer)
-            throw std::runtime_error(SDL_GetError());
-        if (!SDL_SetRenderVSync(state.renderer, 0))
-            throw std::runtime_error(SDL_GetError());
         IMGUI_CHECKVERSION();
         ImGui::CreateContext();
         state.contextReady = true;
@@ -450,12 +610,7 @@ namespace R2SEGA8::Window
         ImGui::StyleColorsDark();
         ImGui::GetStyle().ScaleAllSizes(scale);
         ImGui::GetStyle().FontScaleDpi = scale;
-        if (!ImGui_ImplSDL3_InitForSDLRenderer(state.window, state.renderer))
-            throw std::runtime_error("Unable to initialize the ImGui SDL3 backend.");
-        state.platformReady = true;
-        if (!ImGui_ImplSDLRenderer3_Init(state.renderer))
-            throw std::runtime_error("Unable to initialize the ImGui renderer backend.");
-        state.rendererReady = true;
+        state.initializeRenderer();
         // Mede a fonte real antes de definir o tamanho inicial, incluindo o menu sem reduzir a área de vídeo.
         ImGui_ImplSDLRenderer3_NewFrame();
         ImGui_ImplSDL3_NewFrame();
@@ -468,6 +623,8 @@ namespace R2SEGA8::Window
             if (state.profiles->preferences().emulator)
                 state.perform({ProfileAction::Restore, false});
         }
+        if (const auto *hint = SDL_GetHint(SDL_HINT_RENDER_DRIVER); hint && *hint)
+            state.backend.pending.reset();
         state.resizeDisplay(state.pendingDisplayScale ? std::exchange(state.pendingDisplayScale, 0u) : state.displayScale);
         if (state.pendingFullscreen != Impl::Fullscreen::None)
             state.setFullscreen(std::exchange(state.pendingFullscreen, Impl::Fullscreen::None));
@@ -606,11 +763,17 @@ namespace R2SEGA8::Window
             if (ownEvent && state.callbacks.inputEvent)
                 state.callbacks.inputEvent(event, state.acceptsInput());
         }
+        if (state.running && state.backend.pending)
+        {
+            const int requested = *state.backend.pending;
+            state.backend.pending.reset();
+            state.selectRenderer(requested, std::exchange(state.backend.persist, false));
+        }
         state.notifyInput();
         return state.running;
     }
 
-    void Window::render()
+    void Window::render(const std::function<void()> &afterUpload)
     {
         auto &state = *impl_;
         if (!state.rendererReady)
@@ -711,7 +874,7 @@ namespace R2SEGA8::Window
 
                 // Menu Display
                 drawDisplayMenu({state.callbacks, state.fullscreenController, state.window, state.displayScale,
-                                 state.pendingDisplayScale, state.pendingFullscreen, state.shader});
+                                 state.pendingDisplayScale, state.pendingFullscreen, state.shader, state.backend});
 
                 if (ImGui::BeginMenu("Audio", state.callbacks.audioSettings && state.callbacks.setAudioSettings))
                 {
@@ -884,6 +1047,12 @@ namespace R2SEGA8::Window
         ImGui::End();
         ImGui::Render();
         state.notifyInput();
+        // A textura já recebeu o quadro. Daqui até o Present nenhum callback pode
+        // consultar a placa em paralelo com o próximo quadro.
+        if (afterUpload && state.running && !state.reportedMenuPause && !state.backend.pending &&
+            !state.pendingDisplayScale && state.pendingFullscreen == Impl::Fullscreen::None &&
+            !state.debugger->isOpen())
+            afterUpload();
         const auto &io = ImGui::GetIO();
         if (!SDL_SetRenderScale(state.renderer, io.DisplayFramebufferScale.x, io.DisplayFramebufferScale.y) ||
             !SDL_SetRenderDrawColor(state.renderer, fullscreen ? 0 : 18, fullscreen ? 0 : 21, fullscreen ? 0 : 28, 255) || !SDL_RenderClear(state.renderer))

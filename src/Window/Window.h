@@ -2,6 +2,7 @@
 
 #include "Callbacks.h"
 #include <chrono>
+#include <functional>
 #include <memory>
 
 namespace R2SEGA8::Window
@@ -42,7 +43,8 @@ namespace R2SEGA8::Window
 
         // Consulta a apresentação e notifica ações, pausa de menus e disponibilidade de entrada pelos callbacks.
         // Exige uma sessão inicializada e propaga falhas de renderização SDL3.
-        void render();
+        // Após a cópia da imagem, o núcleo pode avançar em paralelo à apresentação.
+        void render(const std::function<void()> &afterUpload = {});
 
         // Ativa/desativa a espera vertical do renderizador; retorna false com SDL_GetError em falhas.
         // Exige uma sessão inicializada e mantém a configuração anterior quando a SDL rejeita a troca.
@@ -58,6 +60,6 @@ namespace R2SEGA8::Window
         // Oculta os tipos nativos e centraliza o estado e a liberação dos recursos.
         struct Impl;
         std::unique_ptr<Impl> impl_;
-        static constexpr const char *emuName = "R2SEGA8 v.0.7.0";
+        static constexpr const char *emuName = "R2SEGA8 v.0.7.2";
     };
 }
