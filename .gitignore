@@ -18,5 +18,6 @@
 *.srm
 /roms/
 /bootroms/
+/resources/renderer.ini
 build-linux.sh
 tests/Core/RunZ80Vectors.py
