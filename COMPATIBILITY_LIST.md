@@ -125,6 +125,25 @@ Use **1 estrela** se a ROM não abrir ou se o teste confirmar que ela não chega
 | Bubble Bobble | USA | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
 | Bugs Bunny in Double Trouble | USA, Europe | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
 | Bust-A-Move | USA | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Caesars Palace | USA | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Captain America and the Avengers | USA | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Casino FunPak | USA | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Chakan | USA, Europe | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Chase H.Q. | USA | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Cheese Cat-Astrophe Starring Speedy Gonzales (En,Fr,De,Es) | USA, Europe, Brazil | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Chessmaster, The | USA, Europe, Brazil | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Chicago Syndicate | USA, Brazil | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Choplifter III | USA | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Chuck Rock | World | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Chuck Rock II - Son of Chuck | USA | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| CJ Elephant Fugitive | USA, Europe | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Cliffhanger | USA | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Clutch Hitter | USA | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Columns (Rev 2) | USA, Europe, Brazil | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Cool Spot | USA | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Cosmic Spacehead | USA, Europe | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Crystal Warriors | USA, Europe | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| CutThroat Island | USA | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
 | Fatal Fury Special | USA | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
 | FIFA Soccer 96 (En,Fr,De,Es) | USA, Europe | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
 | Hook | USA | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
