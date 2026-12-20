@@ -171,6 +171,17 @@ Use **1 estrela** se a ROM não abrir ou se o teste confirmar que ela não chega
 | Frank Thomas Big Hurt Baseball | USA | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
 | Fred Couples Golf | USA | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
 | Frogger (Proto) | USA | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Garfield - Caught in the Act | USA, Europe | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Gear Works | USA | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| George Foreman's KO Boxing | USA, Europe | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| GG Shinobi II, The ~ Shinobi II - The Silent Fury | World | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| GG Shinobi, The ~ Shinobi (Rev 1) | World | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| G-LOC - Air Battle | USA, Europe, Brazil | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| GP Rider | World | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Greendog - The Beached Surfer Dude! | USA, Brazil | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| G-Sonic ~ Sonic Blast | World | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Halley Wars | USA, Europe, Brazil | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Home Alone | USA, Europe, Brazil | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
 | Hook | USA | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
 | Krusty's Fun House | USA, Europe | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
 | Ristar ~ Ristar - The Shooting Star | World | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
