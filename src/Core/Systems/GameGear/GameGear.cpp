@@ -7,7 +7,7 @@
 
 namespace R2SEGA8::Core
 {
-    std::vector<std::uint8_t> GameGear::saveState() const
+    std::vector<std::uint8_t> GameGear::captureState(bool rewind) const
     {
         std::vector<std::uint8_t> data;
         StateArchive ar(data);
@@ -16,7 +16,7 @@ namespace R2SEGA8::Core
         bool hasCartRam = !cartridge_.ram().empty();
         auto cpuState = cpu().snapshot();
         auto video = std::make_unique<SegaVDP::Snapshot>();
-        vdp_.snapshot(*video);
+        vdp_.snapshot(*video, rewind);
         auto audio = psg_.snapshot();
         auto ram = ram_, cartRam = cartridge_.ram();
         auto banks = mapper_.state().banks;

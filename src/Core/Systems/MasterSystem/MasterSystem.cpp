@@ -9,7 +9,7 @@ namespace R2SEGA8::Core
 {
     static constexpr std::uint32_t MasterSystemStateVersion = 5;
 
-    std::vector<std::uint8_t> MasterSystem::saveState() const
+    std::vector<std::uint8_t> MasterSystem::captureState(bool rewind) const
     {
         std::vector<std::uint8_t> data;
         StateArchive ar(data);
@@ -18,7 +18,7 @@ namespace R2SEGA8::Core
         std::uint64_t hash = Common::fnv1a64(cartridge_.rom()), size = cartridge_.rom().size();
         auto cpuState = cpu().snapshot();
         auto video = std::make_unique<SegaVDP::Snapshot>();
-        vdp_.snapshot(*video);
+        vdp_.snapshot(*video, rewind);
         auto audio = psg_.snapshot();
         auto ram = ram_, cartRam = cartridge_.ram();
         auto banks = mapper_.state().banks;

@@ -22,7 +22,9 @@ namespace R2SEGA8::Core
         bool supportsSaveState() const override { return true; }
 
         // Serializa CPU, memória, mapeador, vídeo, áudio e controles.
-        std::vector<std::uint8_t> saveState() const override;
+        std::vector<std::uint8_t> saveState() const override { return captureState(false); }
+        std::vector<std::uint8_t> saveRewindState() const override { return captureState(true); }
+        void setVideoFilters(bool dithering, bool transparency) override { vdp_.setVideoFilters(dithering, transparency); }
 
         // Valida e restaura um estado compatível com a ROM e o perfil atuais.
         void loadState(const std::vector<std::uint8_t> &data) override;
@@ -93,6 +95,7 @@ namespace R2SEGA8::Core
         const SN76489 &psg() const { return psg_; }
 
     private:
+        std::vector<std::uint8_t> captureState(bool rewind) const;
         bool pal_;
         SegaMapper mapper_;
         SegaVDP vdp_;
