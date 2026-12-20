@@ -26,13 +26,18 @@ namespace
 {
     using namespace R2SEGA8;
 
-    Systems::SaveStateStore saveStateStore()
+    std::filesystem::path preferencesDirectory()
     {
         char *raw = SDL_GetPrefPath("R2SEGA8", "R2SEGA8");
         if (!raw)
             throw std::runtime_error(SDL_GetError());
         const std::unique_ptr<char, decltype(&SDL_free)> path(raw, SDL_free);
-        return Systems::SaveStateStore(std::filesystem::u8path(path.get()) / "saves");
+        return std::filesystem::u8path(path.get());
+    }
+
+    Systems::SaveStateStore saveStateStore()
+    {
+        return Systems::SaveStateStore(preferencesDirectory() / "saves");
     }
 
     std::unique_ptr<Core::Board> configuredBoard(Common::SystemType type, Core::Cartridge cartridge,
@@ -143,13 +148,22 @@ int R2SEGA8::Systems::Engine::run()
             }
         };
         R2SEGA8::Window::Callbacks callbacks;
-        callbacks.openRom = [&](R2SEGA8::Core::Cartridge cartridge, R2SEGA8::Common::SystemType type)
+        try
+        {
+            callbacks.profileDirectory = preferencesDirectory() / "profiles";
+        }
+        catch (const std::exception &error)
+        {
+            std::cerr << "Profiles unavailable: " << error.what() << '\n';
+        }
+        callbacks.openRom = [&](Core::Cartridge cartridge, Common::SystemType type, const Common::ExecutionSettings &settings)
         {
             // Gravar antes da leitura também cobre reabrir a mesma ROM.
             flushSram();
             if (type == Common::SystemType::MasterSystem || type == Common::SystemType::GameGear)
                 saveStateStore().loadSram(cartridge, type);
-            auto next = configuredBoard(type, std::move(cartridge), audioSettings, executionSettings);
+            auto next = configuredBoard(type, std::move(cartridge), audioSettings, settings);
+            executionSettings = settings;
             publishBoard(std::move(next));
             reportLoadedBoard(*board);
         };
@@ -238,20 +252,41 @@ int R2SEGA8::Systems::Engine::run()
                 stateError(error);
             }
         };
+        const auto restoreSlot = [&](const SaveStateStore &store, unsigned slot)
+        {
+            const auto data = store.load(*board, slot);
+            flushSram();
+            auto next = configuredBoard(board->type(), board->cartridge(), audioSettings, executionSettings);
+            next->loadState(data);
+            next->setSpriteUnlimited(executionSettings.unlimitedSpritesEnabled);
+            publishBoard(std::move(next));
+            std::cout << "Loaded state from slot " << slot << '\n';
+        };
+        callbacks.autoLoadLastState = [&]() -> unsigned
+        {
+            if (!board || !board->supportsSaveState())
+                return 0;
+            try
+            {
+                const auto store = saveStateStore();
+                const auto slot = store.latestSlot(*board);
+                if (slot)
+                    restoreSlot(store, slot);
+                return slot;
+            }
+            catch (const std::exception &error)
+            {
+                std::cerr << "Auto-load Last Save-State: " << error.what() << '\n';
+                return 0;
+            }
+        };
         callbacks.loadState = [&](unsigned slot)
         {
             try
             {
                 if (!board)
                     throw std::runtime_error("Save state unavailable or invalid slot.");
-                const auto data = saveStateStore().load(*board, slot);
-                if (!tryFlushSram())
-                    return;
-                auto next = configuredBoard(board->type(), board->cartridge(), audioSettings, executionSettings);
-                next->loadState(data);
-                next->setSpriteUnlimited(executionSettings.unlimitedSpritesEnabled);
-                publishBoard(std::move(next));
-                std::cout << "Loaded state from slot " << slot << '\n';
+                restoreSlot(saveStateStore(), slot);
             }
             catch (const std::exception &error)
             {
