@@ -14,7 +14,7 @@ namespace R2SEGA8::Window
     {
     public:
         // Define o callback de carregamento e usa a pasta atual como ponto inicial.
-        explicit FileManager(Callbacks::OpenRom openHandler);
+        explicit FileManager(Callbacks::FileSelection openHandler);
 
         // Agenda o seletor e descarta pedidos anteriores. Um arquivo será carregado no próximo desenho;
         // uma pasta será aberta para navegação. Falhas ficam no diálogo.
@@ -52,7 +52,7 @@ namespace R2SEGA8::Window
         void readConfig();
         void recordRecent(const std::filesystem::path &path);
 
-        Callbacks::OpenRom openHandler_;
+        Callbacks::FileSelection openHandler_;
         std::filesystem::path directory_;
         std::vector<Entry> entries_;
         std::vector<std::filesystem::path> recentFiles_;

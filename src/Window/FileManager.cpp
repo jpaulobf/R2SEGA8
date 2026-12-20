@@ -34,7 +34,7 @@ namespace R2SEGA8::Window
         }
     }
 
-    FileManager::FileManager(Callbacks::OpenRom openHandler) : openHandler_(std::move(openHandler))
+    FileManager::FileManager(Callbacks::FileSelection openHandler) : openHandler_(std::move(openHandler))
     {
         std::error_code error;
         directory_ = std::filesystem::current_path(error);
