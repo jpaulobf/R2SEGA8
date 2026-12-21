@@ -19,12 +19,13 @@ namespace R2SEGA8::Window
         void release();
         void draw(SDL_Window *window, SDL_Renderer *renderer, DisplaySize nativeSize,
                   unsigned visibleWidth, FullscreenMode fullscreen, DisplayShader &shader,
-                  Callbacks &callbacks, bool pointerAvailable);
+                  Callbacks &callbacks, bool pointerAvailable, RendererSelection &backend);
 
     private:
         std::unique_ptr<Systems::VDPGPU> gpu;
         SDL_Texture *videoTexture = nullptr, *shaderTexture = nullptr;
         DisplayShader initializedShader = DisplayShader::None;
+        bool directShader = false;
         unsigned shaderSourceWidth = 0;
         int shaderWidth = 0, shaderHeight = 0;
         unsigned videoWidth = 0, videoHeight = 0;

@@ -282,7 +282,8 @@ namespace R2SEGA8::Core
         void expandLine();
         void recordTile(unsigned x);
         void prepareCollisionMasks();
-        template <bool Deferred> void runDots(unsigned dots);
+        template <bool Deferred>
+        void runDots(unsigned dots);
         void materialize(unsigned index, Image &image) const;
 
         // Captura cores no instante do dot, antes que uma escrita na CRAM as altere.
@@ -305,14 +306,15 @@ namespace R2SEGA8::Core
             bool dithering = false, transparency = false, cached = false;
         };
         std::unique_ptr<Filters> filters_;
-        const Image &presentedImage() const;
+        const Image &presentedImage(const Image *source = nullptr) const;
         bool renderTiles_ = true, renderSprites_ = true, spriteUnlimited_ = true;
         // Avança o endereço de VRAM ou CRAM respeitando o espaço de 14 bits.
         void incrementAddress();
         bool legacyGraphics() const;
         unsigned legacyBackgroundColor(unsigned x, unsigned y) const;
         // Compõe o pixel atual de fundo, sprites e paleta.
-        template <bool Deferred> void drawPixel();
+        template <bool Deferred>
+        void drawPixel();
         // Atualiza a colisão com o atraso de processamento em relação ao pixel desenhado.
         void detectSpriteCollision(unsigned x);
         // Seleciona os sprites da linha e registra o excesso.

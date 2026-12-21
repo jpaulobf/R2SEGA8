@@ -50,16 +50,13 @@ namespace R2SEGA8::Window
 
     void VideoPresenter::draw(SDL_Window *window, SDL_Renderer *renderer, DisplaySize nativeSize,
                               unsigned visibleWidth, FullscreenMode fullscreen, DisplayShader &shader,
-                              Callbacks &callbacks, bool pointerAvailable)
+                              Callbacks &callbacks, bool pointerAvailable, RendererSelection &backend)
     {
         const auto settings = callbacks.executionSettings ? callbacks.executionSettings() : Common::ExecutionSettings{};
         SDL_Texture *directTexture = nullptr;
         if (callbacks.raster)
         {
-            const bool compatible = !settings.scanlinesEnabled && !settings.cropLeftEnabled &&
-                                    shader == DisplayShader::None &&
-                                    SDL_GetPointerProperty(SDL_GetRendererProperties(renderer),
-                                                           SDL_PROP_RENDERER_GPU_DEVICE_POINTER, nullptr);
+            const bool compatible = backend.renderWithGPU && backend.active == RendererSelection::DirectGPU;
             if (compatible && !gpu)
             {
                 gpu = std::make_unique<Systems::VDPGPU>();
@@ -67,7 +64,14 @@ namespace R2SEGA8::Window
                     SDL_Log("VDPGPU: %s. Using CPU.", SDL_GetError());
             }
             if (const auto *raster = callbacks.raster(compatible && gpu->ready()))
-                directTexture = gpu->present(*raster);
+                directTexture = gpu->present(*raster, {settings.cropLeftEnabled,
+                                                       settings.scanlinesEnabled ? settings.scanlineLevel : 0u,
+                                                       settings.smoothDithering, settings.enableTransparency});
+            if (compatible && !gpu->ready())
+            {
+                callbacks.raster(false);
+                backend.fallbackToCPU();
+            }
         }
         const auto frame = directTexture ? FrameView{nullptr, static_cast<unsigned>(directTexture->w),
                                                      static_cast<unsigned>(directTexture->h),
@@ -79,7 +83,7 @@ namespace R2SEGA8::Window
         if (frame.width > limit / 4 || frame.height > limit || frame.pitch > limit || frame.pitch < frame.width * 4)
             throw std::invalid_argument("Invalid presentation frame dimensions or pitch.");
         const unsigned crop = settings.cropLeftEnabled && frame.width > 8 && nativeSize.width > 8 ? 8 : 0;
-        const unsigned width = frame.width - crop;
+        const unsigned width = directTexture ? frame.width : frame.width - crop;
         const bool pixelArt = settings.pixelArtEnabled;
         const bool bilinear = settings.bilinearFilterEnabled && !pixelArt;
         const auto *pixels = frame.rgba;
@@ -128,7 +132,8 @@ namespace R2SEGA8::Window
             SDL_Texture *displayTexture = directTexture ? directTexture : videoTexture;
             bool useShader = shader != DisplayShader::None;
             std::string shaderError;
-            if (useShader && (initializedShader != shader || (shader == DisplayShader::Gauss && shaderSourceWidth != frame.width)))
+            const bool presetChanged = shader == DisplayShader::Gauss && (shaderSourceWidth <= 160) != (frame.width <= 160);
+            if (useShader && (initializedShader != shader || directShader != (directTexture != nullptr) || presetChanged))
             {
                 const char *preset = shader == DisplayShader::Gauss ? (frame.width <= 160 ? "ntsc/ntsc-160px-gauss-scanline.cgp" : "ntsc/ntsc-256px-gauss-scanline.cgp") : shader == DisplayShader::HQ2 ? "hqx/hq2x-visual.cgp"
                                                                                                                                                                        : shader == DisplayShader::CRT   ? "crt/crt-hyllian-3d-nes.cgp"
@@ -138,9 +143,10 @@ namespace R2SEGA8::Window
                 if (!std::filesystem::exists(path))
                     path = std::filesystem::path("shaders") / preset;
                 auto candidate = std::make_unique<NtscShaderPipeline>();
-                if (candidate->initialize(path, shaderError))
+                if (candidate->initialize(path, shaderError, directTexture ? renderer : nullptr))
                 {
                     shaderPipeline = std::move(candidate);
+                    directShader = directTexture != nullptr;
                     initializedShader = shader;
                     shaderSourceWidth = frame.width;
                 }
@@ -152,7 +158,14 @@ namespace R2SEGA8::Window
                 const auto &io = ImGui::GetIO();
                 const int outputWidth = std::max(1, static_cast<int>(std::lround(size.x * io.DisplayFramebufferScale.x)));
                 const int outputHeight = std::max(1, static_cast<int>(std::lround(size.y * io.DisplayFramebufferScale.y)));
-                if (!shaderTexture || shaderWidth != outputWidth || shaderHeight != outputHeight)
+                if (directTexture)
+                {
+                    if (auto *result = shaderPipeline->renderDirect(directTexture, {outputWidth, outputHeight}, shaderError))
+                        displayTexture = result;
+                    else
+                        useShader = false;
+                }
+                else if (!shaderTexture || shaderWidth != outputWidth || shaderHeight != outputHeight)
                 {
                     if (shaderTexture)
                         SDL_DestroyTexture(shaderTexture);
@@ -165,7 +178,7 @@ namespace R2SEGA8::Window
                         useShader = false;
                     }
                 }
-                if (useShader)
+                if (useShader && !directTexture)
                 {
                     // O contrato FrameView é RGBA em bytes; a pipeline recebe ARGB em inteiros.
                     shaderInput.resize(static_cast<std::size_t>(width) * frame.height);

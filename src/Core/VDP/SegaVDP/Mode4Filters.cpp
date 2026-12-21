@@ -20,7 +20,6 @@ namespace R2SEGA8::Core
             filters_.reset();
             return;
         }
-        deferComposition(false);
         if (!filters_)
             filters_ = std::make_unique<Filters>();
         filters_->dithering = dithering;
@@ -28,7 +27,7 @@ namespace R2SEGA8::Core
         filters_->cached = false;
     }
 
-    const SegaVDP::Image &SegaVDP::presentedImage() const
+    const SegaVDP::Image &SegaVDP::presentedImage(const Image *source) const
     {
         const auto index = state_.drawingImage ^ 1;
         if (!filters_)
@@ -39,7 +38,7 @@ namespace R2SEGA8::Core
 
         const auto &frame = filter.frames[index];
         const auto &samples = frame.samples;
-        filter.output = images_[index];
+        filter.output = source ? *source : images_[index];
         const auto paint = [&](unsigned pos, std::uint32_t color)
         {
             std::memcpy(&filter.output[pos * 4], &color, 4);

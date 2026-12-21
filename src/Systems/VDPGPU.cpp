@@ -1,4 +1,5 @@
 #include "VDPGPU.h"
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 #ifdef _WIN32
@@ -15,16 +16,64 @@ namespace R2SEGA8::Systems
     {
         if (!device_)
             return;
-        for (auto *target : {&full_, &lcd_})
+        for (auto *target : {&full_, &lcd_, &cropped_, &croppedLcd_})
         {
-            if (target->view) SDL_DestroyTexture(target->view);
-            if (target->output) SDL_ReleaseGPUTexture(device_, target->output);
+            if (target->view)
+                SDL_DestroyTexture(target->view);
+            if (target->output)
+                SDL_ReleaseGPUTexture(device_, target->output);
         }
-        if (upload_) SDL_ReleaseGPUTransferBuffer(device_, upload_);
-        if (download_) SDL_ReleaseGPUTransferBuffer(device_, download_);
-        if (input_) SDL_ReleaseGPUBuffer(device_, input_);
-        if (pipeline_) SDL_ReleaseGPUComputePipeline(device_, pipeline_);
-        if (ownsDevice_) SDL_DestroyGPUDevice(device_);
+        if (upload_)
+            SDL_ReleaseGPUTransferBuffer(device_, upload_);
+        if (download_)
+            SDL_ReleaseGPUTransferBuffer(device_, download_);
+        if (input_)
+            SDL_ReleaseGPUBuffer(device_, input_);
+        if (pipeline_)
+            SDL_ReleaseGPUComputePipeline(device_, pipeline_);
+        if (filtered_)
+            SDL_ReleaseGPUComputePipeline(device_, filtered_);
+        if (ownsDevice_)
+            SDL_DestroyGPUDevice(device_);
+    }
+
+    SDL_GPUComputePipeline *VDPGPU::createPipeline(bool layers)
+    {
+#ifdef _WIN32
+        static constexpr char shader[] =
+#include "TMS9918Shader.inc"
+            ;
+        ID3DBlob *code = nullptr, *errors = nullptr;
+        const char *entrypoint = layers ? "filtered" : "main";
+        const auto hr = D3DCompile(shader, sizeof(shader) - 1, "tms9918.hlsl", nullptr, nullptr,
+                                   entrypoint, "cs_5_1", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &code, &errors);
+        if (errors)
+        {
+            std::fprintf(stderr, "VDPGPU: %s\n", static_cast<char *>(errors->GetBufferPointer()));
+            errors->Release();
+        }
+        if (FAILED(hr))
+        {
+            SDL_SetError("Unable to compile VDP compute shader");
+            return nullptr;
+        }
+        SDL_GPUComputePipelineCreateInfo info{};
+        info.code = static_cast<const Uint8 *>(code->GetBufferPointer());
+        info.code_size = code->GetBufferSize();
+        info.entrypoint = entrypoint;
+        info.format = SDL_GPU_SHADERFORMAT_DXBC;
+        info.num_readonly_storage_buffers = info.num_readwrite_storage_textures = 1;
+        info.num_uniform_buffers = 1;
+        info.threadcount_x = layers ? 256 : 16;
+        info.threadcount_y = layers ? 1 : 16;
+        info.threadcount_z = 1;
+        auto *pipeline = SDL_CreateGPUComputePipeline(device_, &info);
+        code->Release();
+        return pipeline;
+#else
+        (void)layers;
+        return nullptr;
+#endif
     }
 
     bool VDPGPU::initialize(SDL_Renderer *renderer)
@@ -33,40 +82,15 @@ namespace R2SEGA8::Systems
             return ready_;
         attempted_ = true;
 #ifdef _WIN32
-        static constexpr char shader[] =
-#include "TMS9918Shader.inc"
-        ;
-        ID3DBlob *code = nullptr, *errors = nullptr;
-        const auto hr = D3DCompile(shader, sizeof(shader) - 1, "tms9918.hlsl", nullptr, nullptr,
-                                   "main", "cs_5_1", D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &code, &errors);
-        if (errors)
-        {
-            std::fprintf(stderr, "VDPGPU: %s\n", static_cast<char *>(errors->GetBufferPointer()));
-            errors->Release();
-        }
-        if (FAILED(hr))
-            return SDL_SetError("Unable to compile VDP compute shader");
         ownsDevice_ = !renderer;
         device_ = renderer ? SDL_GetGPURendererDevice(renderer)
                            : SDL_CreateGPUDevice(SDL_GPU_SHADERFORMAT_DXBC, false, "direct3d12");
         if (!device_)
-        {
-            code->Release();
             return false;
-        }
-        SDL_GPUComputePipelineCreateInfo info{};
-        info.code = static_cast<const Uint8 *>(code->GetBufferPointer());
-        info.code_size = code->GetBufferSize();
-        info.entrypoint = "main";
-        info.format = SDL_GPU_SHADERFORMAT_DXBC;
-        info.num_readonly_storage_buffers = info.num_readwrite_storage_textures = 1;
-        info.threadcount_x = info.threadcount_y = 16;
-        info.threadcount_z = 1;
-        pipeline_ = SDL_CreateGPUComputePipeline(device_, &info);
-        code->Release();
+        pipeline_ = createPipeline(false);
         if (!pipeline_)
             return false;
-        const SDL_GPUBufferCreateInfo in{SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ, sizeof(VDP::words), 0};
+        const SDL_GPUBufferCreateInfo in{SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ, VDP::MaxUploadBytes, 0};
         const SDL_GPUTransferBufferCreateInfo up{SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, in.size, 0};
         const SDL_GPUTransferBufferCreateInfo down{SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD, VDP::FrameBytes, 0};
         input_ = SDL_CreateGPUBuffer(device_, &in);
@@ -111,31 +135,48 @@ namespace R2SEGA8::Systems
         return true;
     }
 
-    bool VDPGPU::dispatch(const Core::VideoRaster &raster, const std::uint8_t *rgba)
+    bool VDPGPU::dispatch(const Core::VideoRaster &raster, const std::uint8_t *rgba, GPUDisplay display)
     {
-        auto &target = raster.lcd() ? lcd_ : full_;
+        const bool layers = (raster.words[0] & VDP::Sega) && (display.dithering || display.transparency);
+        if (layers && !filtered_)
+        {
+            filtered_ = createPipeline(true);
+            if (!filtered_)
+                return false;
+        }
+        auto &target = targetFor(raster, display);
         if (!target.output && !createTarget(target))
             return false;
         auto *mapped = SDL_MapGPUTransferBuffer(device_, upload_, true);
         if (!mapped)
             return false;
-        std::memcpy(mapped, raster.data(), raster.bytes());
+        const auto bytes = raster.upload(mapped, layers);
         SDL_UnmapGPUTransferBuffer(device_, upload_);
+        if (!bytes)
+            return SDL_SetError("Invalid raster sprite count or display mode");
         auto *cmd = SDL_AcquireGPUCommandBuffer(device_);
         if (!cmd)
             return false;
         const SDL_GPUTransferBufferLocation src{upload_, 0};
-        const SDL_GPUBufferRegion in{input_, 0, raster.bytes()};
+        const SDL_GPUBufferRegion in{input_, 0, bytes};
         auto *copy = SDL_BeginGPUCopyPass(cmd);
         SDL_UploadToGPUBuffer(copy, &src, &in, true);
+        uploadedBytes_ += bytes;
         SDL_EndGPUCopyPass(copy);
 
         SDL_GPUStorageTextureReadWriteBinding binding{};
         binding.texture = target.output;
         auto *pass = SDL_BeginGPUComputePass(cmd, &binding, 1, nullptr, 0);
-        SDL_BindGPUComputePipeline(pass, pipeline_);
+        SDL_BindGPUComputePipeline(pass, layers ? filtered_ : pipeline_);
         SDL_BindGPUComputeStorageBuffers(pass, 0, &input_, 1);
-        SDL_DispatchGPUCompute(pass, target.width / 16, target.height / 16, 1);
+        const Uint32 level = display.scanlineLevel ? std::clamp(display.scanlineLevel, 5u, 25u) : 0;
+        const Uint32 effects = (display.dithering ? 1u : 0u) | (display.transparency ? 2u : 0u) | (raster.lcd() ? 4u : 0u);
+        const Uint32 params[] = {target.width, display.crop ? 8u : 0u, 100u - level, effects};
+        SDL_PushGPUComputeUniformData(cmd, 0, params, sizeof(params));
+        if (layers)
+            SDL_DispatchGPUCompute(pass, 1, target.height, 1);
+        else
+            SDL_DispatchGPUCompute(pass, (target.width + 15) / 16, target.height / 16, 1);
         SDL_EndGPUComputePass(pass);
         // A janela amostra a própria textura na fila do mesmo dispositivo SDL.
         if (!rgba)
@@ -183,12 +224,12 @@ namespace R2SEGA8::Systems
         return true;
     }
 
-    SDL_Texture *VDPGPU::present(const Core::VideoRaster &raster)
+    SDL_Texture *VDPGPU::present(const Core::VideoRaster &raster, GPUDisplay display)
     {
         if (!ready_ || !renderer_)
             return nullptr;
-        if (submit(raster))
-            return raster.lcd() ? lcd_.view : full_.view;
+        if (dispatch(raster, nullptr, display))
+            return targetFor(raster, display).view;
         ready_ = false;
         std::fprintf(stderr, "VDPGPU: %s. Using CPU.\n", SDL_GetError());
         return nullptr;

@@ -7,6 +7,7 @@
 #include "Core/CPU/Z80/Disassembler.h"
 #include "Core/Systems/MasterSystem/MasterSystem.h"
 #include "FrameCounter.h"
+#include "FastForwardProcessor.h"
 #include "FramePacer.h"
 #include "Input.h"
 #include "PauseState.h"
@@ -116,6 +117,7 @@ int R2SEGA8::Systems::Engine::run()
             FastForward
         };
         LoopMode loopMode = LoopMode::Hardware;
+        FastForwardProcessor fastProcessor;
         R2SEGA8::Common::ExecutionSettings executionSettings;
         R2SEGA8::Common::AudioSettings audioSettings;
         R2SEGA8::Systems::Input input;
@@ -486,6 +488,8 @@ int R2SEGA8::Systems::Engine::run()
             // Ao alternar o avanço rápido, reinicia a agenda e descarta o PCM anterior.
             if (loopMode == LoopMode::FastForward || nextMode == LoopMode::FastForward)
                 resetAudio = resetTiming = true;
+            if (loopMode != nextMode)
+                fastProcessor.setActive(nextMode == LoopMode::FastForward);
             loopMode = nextMode;
         };
         // Aplica as reinicializações solicitadas por eventos e menus.

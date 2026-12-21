@@ -17,7 +17,7 @@ namespace R2SEGA8::Window
     {
         // Uma única lista define a ordem, os nomes e os limites de leitura e gravação.
         template <class Field>
-        void fields(Profile &p, Field field, int version)
+        void fields(Profile &p, Field field)
         {
             // A decomposição exige revisão ao adicionar campos em ExecutionSettings.
             auto &[region, vsync, integer, bilinear, pixelArt, dithering, transparency, scanlines, crop, level,
@@ -28,11 +28,8 @@ namespace R2SEGA8::Window
             field("integerScaling", integer);
             field("bilinear", bilinear);
             field("pixelArt", pixelArt);
-            if (version >= 2)
-            {
-                field("smoothDithering", dithering);
-                field("enableTransparency", transparency);
-            }
+            field("smoothDithering", dithering);
+            field("enableTransparency", transparency);
             field("scanlines", scanlines);
             field("crop", crop);
             field("scanlineLevel", level, 5, 25);
@@ -50,8 +47,8 @@ namespace R2SEGA8::Window
             field("by", by);
             if ((bilinear && pixelArt) || level % 5 || invert + yb + by > 1)
                 throw std::runtime_error("Conflicting profile settings");
-            if (version >= 3)
-                field("renderer", p.renderer, -1, renderBackends.size() - 1);
+            field("renderer", p.renderer, -1, renderBackends.size() - 1);
+            field("renderWithGPU", p.renderWithGPU);
             field("scale", p.scale, 1, 5);
             field("shader", p.shader, 0, static_cast<int>(DisplayShader::ScaleFX));
             field("fullscreen", p.fullscreen, 0, 2);
@@ -147,17 +144,14 @@ namespace R2SEGA8::Window
                 body << name << '=' << static_cast<double>(target) << '\n';
             };
             // Alterações do perfil não devem invalidar preferências independentes.
-            constexpr int profileVersion = 3;
+            constexpr int profileVersion = 4;
             constexpr int preferencesVersion = 1;
             constexpr int gamePreferencesVersion = 1;
             constexpr int expected = std::is_same_v<T, Profile> ? profileVersion : std::is_same_v<T, ProfilePreferences> ? preferencesVersion
                                                                                                                          : gamePreferencesVersion;
             int version = expected;
-            field("version", version, 1, expected);
-            if constexpr (std::is_same_v<T, Profile>)
-                fields(value, field, version);
-            else
-                fields(value, field);
+            field("version", version, expected, expected);
+            fields(value, field);
             const auto bytes = body.str() + checksum(body.str());
             if (reading)
             {

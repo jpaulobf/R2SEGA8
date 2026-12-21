@@ -18,6 +18,7 @@ namespace R2SEGA8::Window
         FullscreenMode fullscreen = FullscreenMode::None;
         int resolution = -1;
         int renderer = -1;
+        bool renderWithGPU = false;
     };
 
     struct ProfilePreferences

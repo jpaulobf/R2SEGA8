@@ -32,15 +32,22 @@ namespace R2SEGA8::Window
             {
                 auto &render = context.render;
                 for (int i = 0; i < static_cast<int>(renderBackends.size()); ++i)
-                    if (ImGui::MenuItem(renderBackends[i].label, nullptr, render.active == i, render.available[i]))
+                    if (ImGui::MenuItem(renderBackends[i].label, nullptr, render.cpuRenderer() == i, render.available[i]))
                     {
-                        render.pending = i;
+                        render.requestGPU(false, i);
                         render.persist = true;
                     }
                 if (render.fallback)
                     ImGui::TextDisabled("Renderer unavailable. Using Software.");
                 ImGui::EndMenu();
             }
+            auto &backend = context.render;
+            if (ImGui::MenuItem("Render with GPU", nullptr, backend.renderWithGPU, backend.gpuAvailable))
+                backend.requestGPU(!backend.renderWithGPU);
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+                ImGui::SetTooltip("Requires Windows and Direct3D 12.");
+            if (backend.gpuFailed)
+                ImGui::TextDisabled("GPU unavailable. Using CPU.");
             ImGui::Separator();
             if (ImGui::MenuItem("Integer Scaling", nullptr, &settings.integerScaling, configurable))
                 context.callbacks.setExecutionSettings(settings);

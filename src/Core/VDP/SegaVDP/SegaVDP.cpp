@@ -12,20 +12,30 @@ namespace R2SEGA8::Core
             0x02, 0x03, 0x05, 0x0f, 0x04, 0x33, 0x15, 0x3f};
         constexpr unsigned legacySpriteLimit = 4;
         constexpr unsigned smsCollisionDelay = 10;
+        // Cada bit opaco ocupa um ou dois dots, em ordem de exibição.
+        constexpr auto coverage = []
+        {
+            std::array<std::array<std::uint16_t, 256>, 2> table{};
+            for (unsigned n = 0; n < 256; ++n)
+                for (unsigned bit = 0; bit < 8; ++bit)
+                    if (n & (128u >> bit))
+                    {
+                        table[0][n] |= 1u << bit;
+                        table[1][n] |= 3u << (bit * 2);
+                    }
+            return table;
+        }();
         // Formato compartilhado com o shader: cabeçalho, CRAM, 32 tiles + divisão em x=192,
         // depois até 64 sprites com posição, escala e os quatro planos originais.
-        constexpr unsigned compactFlag = 1u << 30;
-        constexpr unsigned tilesOffset = 17, spritesOffset = tilesOffset + 33 * 2;
+        constexpr unsigned compactFlag = VideoRaster::Compact;
+        constexpr unsigned tilesOffset = VideoRaster::Tiles, spritesOffset = VideoRaster::Sprites;
         static_assert(spritesOffset + 64 * 2 <= SegaVDP::Width);
 
-        unsigned lineColor(const std::uint32_t *line, unsigned x)
+        unsigned lineSample(const std::uint32_t *line, unsigned x)
         {
             const unsigned header = line[0];
             if (!(header & compactFlag))
-            {
-                const unsigned cell = line[x];
-                return ((cell & 0x3000000u) == 0x1000000u ? cell >> 12 : cell) & 4095;
-            }
+                return line[x];
             if ((header & 8) && x < 8)
                 return (header >> 4) & 4095;
             const unsigned fine = header & 7;
@@ -41,23 +51,27 @@ namespace R2SEGA8::Core
                 index = ((pair[1] >> 7) & 16) | ink;
                 priority = ink && (pair[1] & 4096);
             }
-            if (!priority)
-                for (unsigned i = 0; i < ((header >> 16) & 127); ++i)
+            const auto color = [&](unsigned entry)
+            {
+                return (line[1 + entry / 2] >> ((entry & 1) * 16)) & 4095;
+            };
+            unsigned sample = color(index) | 0x4000000u | (priority ? 0x2000000u : 0u);
+            for (unsigned i = 0; i < ((header >> 16) & 127); ++i)
+            {
+                const auto *pair = line + spritesOffset + i * 2;
+                const unsigned bit = (x + 32 - (pair[0] & 511)) >> (pair[0] >> 9);
+                if (bit >= 8)
+                    continue;
+                const auto planes = pair[1] >> (7 - bit);
+                const auto ink = (planes & 1) | ((planes >> 7) & 2) |
+                                 ((planes >> 14) & 4) | ((planes >> 21) & 8);
+                if (ink)
                 {
-                    const auto *pair = line + spritesOffset + i * 2;
-                    const unsigned bit = (x + 32 - (pair[0] & 511)) >> (pair[0] >> 9);
-                    if (bit >= 8)
-                        continue;
-                    const auto planes = pair[1] >> (7 - bit);
-                    const auto ink = (planes & 1) | ((planes >> 7) & 2) |
-                                     ((planes >> 14) & 4) | ((planes >> 21) & 8);
-                    if (ink)
-                    {
-                        index = 16 + ink;
-                        break;
-                    }
+                    sample |= 0x1000000u | (color(16 + ink) << 12);
+                    break;
                 }
-            return (line[1 + index / 2] >> ((index & 1) * 16)) & 4095;
+            }
+            return sample;
         }
 
         // Cada bit do plano contribui para um dos oito pixels de quatro bits.
@@ -157,7 +171,6 @@ namespace R2SEGA8::Core
 
     void SegaVDP::deferComposition(bool enabled)
     {
-        enabled = enabled && !filters_;
         if (enabled == deferred())
             return;
         if (enabled)
@@ -187,14 +200,38 @@ namespace R2SEGA8::Core
     {
         const bool current = recording_ && index == state_.drawingImage;
         const unsigned y = rasterY();
-        const unsigned end = !current || state_.line < (activeLines_ - Height) / 2 ? 0 :
-                             y >= Height ? Width * Height : y * Width + (state_.dot < Width ? state_.dot : Width);
+        const unsigned end = !current || state_.line < (activeLines_ - Height) / 2 ? 0 : y >= Height ? Width * Height
+                                                                                                     : y * Width + (state_.dot < Width ? state_.dot : Width);
         const unsigned count = recorded_[index] ? Width * Height : end;
         for (unsigned i = 0; i < count; ++i)
         {
             const auto *line = current && i < end && i / Width == y && state_.dot < Width
-                                   ? rasterLine_.data() : (*deferred_)[index].words.data() + i / Width * Width;
-            const auto rgb = lineColor(line, i % Width);
+                                   ? rasterLine_.data()
+                                   : (*deferred_)[index].words.data() + i / Width * Width;
+            const auto cell = lineSample(line, i % Width);
+            const auto rgb = (cell & 0x3000000u) == 0x1000000u ? cell >> 12 : cell;
+            if (filters_)
+            {
+                auto &frame = filters_->frames[index];
+                frame.scroll[i / Width] = (*deferred_)[index].scroll[i / Width];
+                auto &sample = frame.samples[i];
+                sample = {};
+                if (cell & 0x4000000u)
+                {
+                    const auto rgba = [](unsigned value)
+                    {
+                        const std::uint8_t bytes[] = {std::uint8_t((value & 15) * 17), std::uint8_t(((value >> 4) & 15) * 17),
+                                                      std::uint8_t(((value >> 8) & 15) * 17), 255};
+                        std::uint32_t result;
+                        std::memcpy(&result, bytes, 4);
+                        return result;
+                    };
+                    sample.background = rgba(cell);
+                    if (cell & 0x1000000u)
+                        sample.sprite = rgba(cell >> 12);
+                    sample.priority = (cell & 0x2000000u) != 0;
+                }
+            }
             image[i * 4] = (rgb & 15) * 17;
             image[i * 4 + 1] = ((rgb >> 4) & 15) * 17;
             image[i * 4 + 2] = ((rgb >> 8) & 15) * 17;
@@ -217,7 +254,7 @@ namespace R2SEGA8::Core
             materialize(i, s.images[i]);
         // O histórico mostra quadros prontos. Os slots em disco mantêm a imagem original.
         if (rewind && filters_)
-            s.images[state_.drawingImage ^ 1] = presentedImage();
+            s.images[state_.drawingImage ^ 1] = presentedImage(&s.images[state_.drawingImage ^ 1]);
         s.gameGearCram = gameGearCram_;
         s.gameGearCramLatch = gameGearCramLatch_;
         s.blankStart = blankStart_;
@@ -525,7 +562,7 @@ namespace R2SEGA8::Core
             return;
         const auto saved = rasterLine_;
         for (unsigned x = 0; x < state_.dot; ++x)
-            rasterLine_[x] = rasterFlags() | lineColor(saved.data(), x);
+            rasterLine_[x] = rasterFlags() | lineSample(saved.data(), x);
         compact_ = false;
         prepareSpritePixels();
     }
@@ -538,12 +575,9 @@ namespace R2SEGA8::Core
         {
             const auto &s = sprites_[i];
             const auto &p = s.planes;
-            unsigned bits = p[0] | p[1] | p[2] | p[3];
-            if (!bits)
+            unsigned mask = coverage[s.doubleWidth][p[0] | p[1] | p[2] | p[3]];
+            if (!mask)
                 continue;
-            unsigned mask = 0;
-            for (unsigned n = 0; n < 8; ++n, bits >>= 1)
-                mask = s.doubleWidth ? (mask << 2) | ((bits & 1) * 3) : (mask << 1) | (bits & 1);
             if (s.x < 0)
                 mask = s.x <= -16 ? 0 : mask >> -s.x;
             const unsigned x = s.x < 0 ? 0 : s.x;
@@ -694,7 +728,8 @@ namespace R2SEGA8::Core
             rasterLine_[x] =
                 rasterFlags() | rasterColors_[paletteIndex] |
                 (sprite ? 0x1000000u | (rasterColors_[paletteBase_ + sprite] << 12) : 0u) |
-                (backgroundPriority ? 0x2000000u : 0u);
+                (backgroundPriority ? 0x2000000u : 0u) |
+                (visible && mode4 && renderTiles_ ? 0x4000000u : 0u);
             if (!phaser)
                 return;
         }
@@ -750,10 +785,47 @@ namespace R2SEGA8::Core
         // outro dot se já havia meio dot pendente. Evita somar 1 a UINT_MAX.
         unsigned dots = (count >> 1) + (count & state_.masterPhase);
         state_.masterPhase ^= count & 1u;
-        if (deferred())
-            runDots<true>(dots);
-        else
-            runDots<false>(dots);
+        // Cada T-state avança um ou dois dots. Antes de x=256 no VBlank não há
+        // eventos, salvo acessos pendentes e as buscas da última linha.
+        const unsigned x = state_.dot;
+        if (state_.line >= activeLines_ && state_.line + 1u < linesPerFrame() &&
+            !state_.accessPending && !phaserPulse_ && x < Width && dots <= Width - x)
+        {
+            state_.dot += dots;
+            return;
+        }
+        if (!deferred())
+            return runDots<false>(dots);
+
+        // No interior da linha, dois dots consecutivos contêm exatamente uma
+        // busca par. Deixe a divisão em x=192 e os limites no caminho geral.
+        if (dots && dots <= 2 && x && x + dots < Width && (x + dots <= 192 || x > 192) &&
+            (compact_ || (skipRaster_ && phaserX_ < 0 && state_.line < activeLines_)) && !phaserPulse_)
+        {
+            const unsigned even = x + (x & 1);
+            if (even < x + dots && (state_.registers[0] & 4))
+            {
+                state_.dot = even;
+                clockMode4();
+            }
+            if (compact_)
+            {
+                const unsigned delta = (scrollX_ - x) & 7;
+                if (delta < dots)
+                    recordTile(x + delta);
+            }
+            if (hardwareSpriteCount_ > 1 && !(state_.status & 0x20))
+            {
+                const unsigned delay = model_ == Model::MasterSystem ? smsCollisionDelay : 0;
+                if (x >= delay)
+                    detectSpriteCollision(x - delay);
+                if (dots == 2 && x + 1 >= delay)
+                    detectSpriteCollision(x + 1 - delay);
+            }
+            state_.dot = x + dots;
+            return;
+        }
+        runDots<true>(dots);
     }
 
     template <bool Deferred>
@@ -764,15 +836,6 @@ namespace R2SEGA8::Core
         {
             if (phaserPulse_)
                 --phaserPulse_;
-            // Em TAB, dots ímpares da área ativa não fazem buscas de VRAM.
-            // Mesmo sem imagem, o latch de colisão ainda pode mudar neste dot.
-            if (Deferred && skipRaster_ && (state_.dot & 1) && state_.dot < Width && phaserX_ < 0)
-            {
-                if (state_.dot >= collisionDelay)
-                    detectSpriteCollision(state_.dot - collisionDelay);
-                ++state_.dot;
-                continue;
-            }
             if (state_.dot == 0 && state_.line < activeLines_)
             {
                 if (blankStart_ < Height && (state_.registers[1] & 0x40))
@@ -797,6 +860,8 @@ namespace R2SEGA8::Core
                 }
                 if (!spriteSelectionValid_)
                     selectSprites(state_.line); // Inicialização antes da primeira linha emulada.
+                if (Deferred && recording_ && rasterY() < Height)
+                    (*deferred_)[state_.drawingImage].scroll[rasterY()] = static_cast<std::uint8_t>(scrollX_);
                 compact_ = Deferred && recording_ && rasterY() < Height && (state_.registers[0] & 4) && firstVisibleDot_ < Width &&
                            renderTiles_ && renderSprites_ && (phaserX_ < 0 || phaserY_ < 0);
                 prepareSprites();
