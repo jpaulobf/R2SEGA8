@@ -175,7 +175,8 @@ namespace R2SEGA8::Systems
 
     void SaveStateStore::loadSram(Core::Cartridge &cartridge, Common::SystemType type) const
     {
-        if (type != Common::SystemType::MasterSystem && type != Common::SystemType::GameGear)
+        if (cartridge.profile() == Core::CartridgeProfile::Codemasters ||
+            (type != Common::SystemType::MasterSystem && type != Common::SystemType::GameGear))
             return;
         const auto source = directory_ / (saveName(cartridge, type) + ".sav");
         if (!std::filesystem::exists(source))

@@ -59,7 +59,7 @@ namespace R2SEGA8::Core
         auto video = std::make_unique<SegaVDP::Snapshot>();
         auto audio = psg_.snapshot();
         auto ram = ram_;
-        std::vector<std::uint8_t> cartRam(hasCartRam ? SegaMapper::SramSize : 0);
+        std::vector<std::uint8_t> cartRam(hasCartRam ? mapper_.cartridgeRamSize() : 0);
         std::array<std::uint8_t, 3> banks{};
         std::uint8_t mapper = 0;
         Common::InputState buttons{};
@@ -71,7 +71,7 @@ namespace R2SEGA8::Core
         std::uint8_t ioControl = 0, horizontalLatch = 0;
         ar(ioControl, horizontalLatch);
         ar.finish();
-        if ((mapper & 0x08) && !hasCartRam)
+        if (!hasCartRam && mapper_.ramEnabled({banks, mapper}))
             throw std::runtime_error("Invalid save state cartridge RAM.");
         // A CPU já valida antes de alterar seus registradores.
         vdp_.validateSnapshot(*video);
