@@ -61,6 +61,16 @@ namespace
         const auto oldState = board.saveState();
         store.flushSram(board);
         check(std::filesystem::file_size(path) == 32768 && !board.cartridge().sramDirty(), "Expected raw 32 KiB SRAM");
+        // Uma SRAM Sega existente para os mesmos bytes não pertence ao perfil Codemasters.
+        Core::Cartridge cm(rom, {0x76}, name, Core::CartridgeProfile::Codemasters);
+        store.loadSram(cm, board.type());
+        check(cm.ram().empty(), "Codemasters must ignore Sega SRAM files");
+        auto volatileBoard = std::make_unique<System>(std::move(cm));
+        volatileBoard->writeMemory(0x4000, 0x81);
+        volatileBoard->writeMemory(0xa000, 0x55);
+        store.flushSram(*volatileBoard);
+        check(!volatileBoard->cartridge().sramDirty(), "Volatile RAM must not request a save");
+
         board.writeMemory(0xfffc, 12);
         board.writeMemory(0xbfff, 0x7d);
         store.flushSram(board);

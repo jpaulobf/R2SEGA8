@@ -56,7 +56,8 @@ namespace
         check(board->cpu().state().halted && board->readMemory(0x6000) == 0x76,
               "Game Gear boot stack must not overwrite Sega bank registers");
     }
-    void testCodemasters()
+    template <class System>
+    void testCodemasters(const char *name)
     {
         std::vector<std::uint8_t> rom(16 * 0x4000);
         for (unsigned bank = 0; bank < 16; ++bank)
@@ -65,7 +66,7 @@ namespace
         rom[0x7fe0] = 16;
         rom[0x7fe6] = 1;
         rom[0x7fe8] = rom[0x7fe9] = 0xff;
-        auto board = std::make_unique<Core::GameGear>(Core::Cartridge("test.gg", rom, "test.gg"));
+        auto board = std::make_unique<System>(Core::Cartridge(name, rom, name));
         check(board->readMemory(0) == 0 && board->readMemory(0x4000) == 1 && board->readMemory(0x8000) == 0,
               "Codemasters initial banks must be 0, 1, 0");
         board->writeMemory(0x8000, 10);
@@ -81,6 +82,35 @@ namespace
         board->loadState(saved);
         check(board->readMemory(0) == 3 && board->readMemory(0x4000) == 4 && board->readMemory(0xb27f) == 10,
               "All Codemasters banks including interrupt vectors must be restored");
+        // Os 8 KiB superiores são RAM volátil quando o bit 7 da janela 1 está ativo.
+        board->writeMemory(0x4000, 0x84);
+        board->writeMemory(0xa000, 0x5a);
+        board->writeMemory(0xbfff, 0xa5);
+        check(board->readMemory(0x4000) == 4 && board->readMemory(0x9fff) == 10 &&
+                  board->readMemory(0xa000) == 0x5a && board->readMemory(0xbfff) == 0xa5,
+              "Codemasters RAM must only overlay A000-BFFF");
+        check(board->cartridge().ram().size() == 8192 && !board->cartridge().sramDirty(),
+              "Codemasters work RAM must not trigger battery saves");
+        const auto enabled = board->saveState();
+        board->writeMemory(0x9fff, 7);
+        check(board->readMemory(0x8000) == 7 && board->readMemory(0xa000) == 0x5a,
+              "Switching slot 2 must preserve the overlay");
+        board->writeMemory(0x7fff, 2);
+        check(board->readMemory(0x4000) == 2 && board->readMemory(0xa000) == 7 && board->readMemory(0xbfff) == 7,
+              "Disabling RAM through a mirror must expose the current ROM bank");
+        const auto hidden = board->saveRewindState();
+        board->writeMemory(0x4001, 0x82);
+        board->writeMemory(0xa000, 0);
+        board->loadState(hidden);
+        check(board->readMemory(0xa000) == 7, "Rewind must restore the disabled overlay");
+        board->writeMemory(0x4000, 0x82);
+        check(board->readMemory(0xa000) == 0x5a, "Rewind must preserve hidden RAM");
+        board->loadState(saved);
+        check(board->cartridge().ram().empty() && board->readMemory(0xa000) == 10,
+              "A state from before RAM activation must still load");
+        board->loadState(enabled);
+        check(board->readMemory(0x8000) == 10 && board->readMemory(0xbfff) == 0xa5,
+              "Save states must restore enabled RAM and ROM banks");
         rom[0x7fe6] = 2;
         check(Core::Cartridge("test.gg", rom, "test.gg").profile() == Core::CartridgeProfile::PlainROM,
               "Invalid checksum complement must not select Codemasters");
@@ -149,7 +179,8 @@ int main()
     try
     {
         testBootStack();
-        testCodemasters();
+        testCodemasters<Core::GameGear>("test.gg");
+        testCodemasters<Core::MasterSystem>("test.sms");
         testSmsMode();
         Fixture fixture;
         auto original = std::make_unique<Core::GameGear>(::R2SEGA8::Tests::loadCartridge(fixture.path));
