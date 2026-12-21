@@ -52,6 +52,41 @@ namespace
         check(p[0] == r && p[1] == g && p[2] == b && p[3] == 255, "VDP pixel mismatch");
     }
 
+    void gameGear224Lines()
+    {
+        auto gg = std::make_unique<SegaVDP>(SegaVDP::Model::GameGear);
+        reg(*gg, 0, 0x26);
+        reg(*gg, 1, 0x30);
+        reg(*gg, 2, 0x0e);
+        reg(*gg, 5, 0x7e);
+        reg(*gg, 9, 216);
+        // A primeira linha do LCD corresponde a (40 + 216) % 256 = 0.
+        write(*gg, 0x3700 + 6 * 2, 1, {1, 0});
+        write(*gg, 32, 1, {0xff, 0, 0, 0});
+        write(*gg, 2, 3, {0x0f, 0});
+        // D0 é uma coordenada válida e não encerra a lista no modo estendido.
+        write(*gg, 0x3f00, 1, {0xd0, 39});
+        write(*gg, 0x3f82, 1, {56, 1});
+        write(*gg, 34, 3, {0xf0, 0});
+        reg(*gg, 1, 0x70);
+        constexpr unsigned line = SegaVDP::DotsPerLine * 2;
+        gg->runMasterTicks(193 * line);
+        check(!gg->interrupt() && gg->frame().number == 0, "224-line mode must not signal VBlank at 192");
+        gg->runMasterTicks(32 * line);
+        check(gg->interrupt() && gg->frame().number == 1, "224-line VBlank missing");
+        check(gg->frame().width == 160 && gg->frame().height == 144, "LCD size changed in extended mode");
+        pixel(*gg, 0, 0, 255, 0, 0);
+        pixel(*gg, 8, 0, 0, 255, 0);
+        gg->runMasterTicks(9 * line);
+        check(gg->verticalCounter() == 0xea, "224-line vertical counter jumped early");
+        gg->runMasterTicks(line);
+        check(gg->verticalCounter() == 0xe5, "224-line vertical counter failed to wrap");
+        gg->readStatus();
+        reg(*gg, 1, 0x60);
+        gg->runMasterTicks((SegaVDP::LinesPerFrame - 235 + 193) * line);
+        check(gg->interrupt() && gg->frame().number == 2, "Returning to 192-line mode must restore VBlank timing");
+    }
+
     void graphicsIBackground()
     {
         auto sms = std::make_unique<SegaVDP>();
@@ -1243,6 +1278,7 @@ int main()
 {
     try
     {
+        gameGear224Lines();
         checkMasterClock(false, false);
         checkMasterClock(true, false);
         checkMasterClock(false, true);

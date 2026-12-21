@@ -44,11 +44,91 @@ namespace
             std::filesystem::remove(path, error);
         }
     };
+    void testBootStack()
+    {
+        // Como em Ecco the Dolphin, a pilha é usada antes de LD SP.
+        std::vector<std::uint8_t> rom(0xc000);
+        const std::uint8_t program[] = {0xdd, 0xe5, 0xdd, 0xe1, 0xc3, 0x00, 0x60}; // PUSH IX, POP IX, JP $6000
+        std::copy_n(program, sizeof(program), rom.begin());
+        rom[0x6000] = 0x76; // HALT no banco 1
+        auto board = std::make_unique<Core::GameGear>(Core::Cartridge("boot.gg", std::move(rom), "boot.gg"));
+        board->runCycles(64);
+        check(board->cpu().state().halted && board->readMemory(0x6000) == 0x76,
+              "Game Gear boot stack must not overwrite Sega bank registers");
+    }
+    void testCodemasters()
+    {
+        std::vector<std::uint8_t> rom(16 * 0x4000);
+        for (unsigned bank = 0; bank < 16; ++bank)
+            std::fill_n(rom.begin() + bank * 0x4000, 0x4000, bank);
+        std::fill_n(rom.begin() + 0x7fe0, 16, 0);
+        rom[0x7fe0] = 16;
+        rom[0x7fe6] = 1;
+        rom[0x7fe8] = rom[0x7fe9] = 0xff;
+        auto board = std::make_unique<Core::GameGear>(Core::Cartridge("test.gg", rom, "test.gg"));
+        check(board->readMemory(0) == 0 && board->readMemory(0x4000) == 1 && board->readMemory(0x8000) == 0,
+              "Codemasters initial banks must be 0, 1, 0");
+        board->writeMemory(0x8000, 10);
+        board->writeMemory(0x1234, 3);
+        board->writeMemory(0x4000, 4);
+        board->writeMemory(0xfffc, 8);
+        board->writeMemory(0xffff, 2);
+        check(board->readMemory(0xb27f) == 10 && board->readMemory(0xdfff) == 2 && board->cartridge().ram().empty(),
+              "Sega registers must act as ordinary RAM on Codemasters cartridges");
+        const auto saved = board->saveState();
+        board->writeMemory(0xbfff, 5);
+        check(board->readMemory(0x8000) == 5, "Codemasters bank register must mirror across the slot");
+        board->loadState(saved);
+        check(board->readMemory(0) == 3 && board->readMemory(0x4000) == 4 && board->readMemory(0xb27f) == 10,
+              "All Codemasters banks including interrupt vectors must be restored");
+        rom[0x7fe6] = 2;
+        check(Core::Cartridge("test.gg", rom, "test.gg").profile() == Core::CartridgeProfile::PlainROM,
+              "Invalid checksum complement must not select Codemasters");
+    }
+
     void vdpCommand(Core::GameGear &board, unsigned address, unsigned code)
     {
         board.output(0xbf, static_cast<std::uint8_t>(address));
         board.output(0xbf, static_cast<std::uint8_t>((code << 6) | ((address >> 8) & 0x3f)));
     }
+    void testSmsMode()
+    {
+        std::vector<std::uint8_t> rom(0x20000);
+        // Inicializa SP e espera em HALT. A NMI incrementa um contador em RAM.
+        const std::uint8_t boot[] = {0x31, 0xf0, 0xdf, 0x76, 0x18, 0xfd};
+        const std::uint8_t nmi[] = {0x21, 0x00, 0xc0, 0x34, 0xed, 0x45};
+        std::copy(std::begin(boot), std::end(boot), rom.begin());
+        std::copy(std::begin(nmi), std::end(nmi), rom.begin() + 0x66);
+        auto board = std::make_unique<Core::GameGear>(
+            Core::Cartridge("test.gg", rom, "test.gg", Core::CartridgeProfile::GameGearSMS));
+        vdpCommand(*board, 0x04, 2); // R0: modo 4, com paleta programável.
+        vdpCommand(*board, 16, 3);
+        board->output(0xbe, 0x06);
+        board->runCycles(board->cyclesPerFrame() * 2);
+        const auto frame = board->videoFrame();
+        check(frame.width == 256 && frame.height == 192 && frame.rgba[0] == 170 &&
+                  frame.rgba[1] == 85 && frame.rgba[2] == 0,
+              "Game Gear SMS mode must display the entire frame with 6-bit colors");
+        const auto start = Common::mask(Common::Button::Start);
+        board->setButtons(0, start);
+        board->runCycles(200);
+        check(board->readMemory(0xc000) == 1, "Start must trigger Pause NMI in SMS mode");
+        const auto saved = board->saveState();
+        board->setButtons(0, 0);
+        board->loadState(saved);
+        board->setButtons(0, start);
+        board->runCycles(200);
+        check(board->readMemory(0xc000) == 1, "Held Start must not retrigger NMI after restore");
+        board->setButtons(0, 0);
+        board->setButtons(0, start);
+        board->runCycles(200);
+        check(board->readMemory(0xc000) == 2, "A new Start press must trigger another NMI");
+        auto native = std::make_unique<Core::GameGear>(Core::Cartridge("test.gg", rom, "test.gg"));
+        native->setButtons(0, start);
+        check(native->videoFrame().width == 160 && !native->cpu().state().nmiPending,
+              "Native Game Gear cartridges must keep the LCD viewport and polling input");
+    }
+
     template <typename Action>
     void rejects(Action action, const char *message)
     {
@@ -68,6 +148,9 @@ int main()
 {
     try
     {
+        testBootStack();
+        testCodemasters();
+        testSmsMode();
         Fixture fixture;
         auto original = std::make_unique<Core::GameGear>(::R2SEGA8::Tests::loadCartridge(fixture.path));
         auto restored = std::make_unique<Core::GameGear>(::R2SEGA8::Tests::loadCartridge(fixture.path));

@@ -47,6 +47,8 @@ int main()
         auto board = std::make_unique<Core::GameGear>(::R2SEGA8::Tests::loadCartridge(fixture.path));
         check(board->input(0) == 0xdf && board->input(0xdc) == 0xff && board->input(0xdd) == 0xff,
               "Released controls must expose an overseas NTSC Game Gear");
+        board->output(0x05, 0x38);
+        check((board->input(0xa505) & 7) == 0, "Disconnected serial port must report idle status");
         board->setInput({mask(Button::Up) | mask(Button::A) | mask(Button::Start), mask(Button::Down) | mask(Button::Start)});
         check(board->input(0x1200) == 0x5f && board->input(0xdc) == 0xee && board->input(0xdd) == 0xff,
               "Built-in controls are active-low and do not expose player two as an external connector");
