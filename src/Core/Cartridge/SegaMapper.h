@@ -7,7 +7,7 @@
 
 namespace R2SEGA8::Core
 {
-    // Mapeador Sega compartilhado por Master System e Game Gear.
+    // Mapeamento de cartuchos Sega e Codemasters no Master System e Game Gear.
     class SegaMapper
     {
     public:
