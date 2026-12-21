@@ -1,7 +1,9 @@
 #include "Systems/VDPGPU.h"
 #include "Core/Systems/SG1000/SG1000.h"
 #include <SDL3/SDL.h>
+#include "Core/Systems/MasterSystem/MasterSystem.h"
 #include <chrono>
+#include <filesystem>
 #include <cstdio>
 #include <cstring>
 #include <fstream>
@@ -73,6 +75,95 @@ namespace
                     (unsigned long long)gpu.frames(), (unsigned long long)gpu.mismatches());
         return gpu.frames() == 16 && !gpu.mismatches();
     }
+
+    template <class Board>
+    int checkRom(Systems::VDPGPU &gpu, const char *path, std::vector<std::uint8_t> rom)
+    {
+        auto board = std::make_unique<Board>(Core::Cartridge(path, std::move(rom), path));
+        using Clock = std::chrono::steady_clock;
+        const auto initial = board->saveState();
+        const auto begin = Clock::now();
+        for (int frame = 0; frame < 300; ++frame)
+            board->runCycles(board->cyclesPerFrame());
+        const auto cpu = Clock::now() - begin;
+        board->loadState(initial);
+        board->deferComposition(true);
+        const auto start = Clock::now();
+        for (int frame = 0; frame < 300; ++frame)
+        {
+            board->runCycles(board->cyclesPerFrame());
+            const auto *raster = board->vdp().completedRaster();
+            if (!raster || !gpu.submit(*raster))
+                return 1;
+        }
+        if (!gpu.waitIdle())
+            return 1;
+        const auto direct = Clock::now() - start;
+        std::printf("ms/frame CPU %.3f, GPU direct %.3f (no window)\n",
+                    std::chrono::duration<double, std::milli>(cpu).count() / 300,
+                    std::chrono::duration<double, std::milli>(direct).count() / 300);
+        auto reference = std::make_unique<Board>(board->cartridge());
+        reference->loadState(initial);
+        board->loadState(initial);
+        const auto before = gpu.frames();
+        for (int frame = 0; frame < 300; ++frame)
+        {
+            board->runCycles(board->cyclesPerFrame());
+            reference->runCycles(reference->cyclesPerFrame());
+            const auto *raster = board->vdp().completedRaster();
+            if (!raster || !gpu.verify(*raster, reference->videoFrame().rgba))
+                return 1;
+        }
+        std::printf("%s: %llu GPU frames, %llu total mismatches\n", path,
+                    (unsigned long long)(gpu.frames() - before), (unsigned long long)gpu.mismatches());
+        if (gpu.frames() - before != 300 || gpu.mismatches())
+            return 1;
+
+        // Snapshot durante a linha ativa. O quadro parcial precisa sobreviver sem a textura.
+        const auto half = board->cyclesPerFrame() / 2;
+        board->runCycles(half);
+        reference->runCycles(half);
+        const auto partial = board->saveRewindState();
+        board->loadState(partial);
+        const auto equal = [&]()
+        {
+            return std::memcmp(board->videoFrame().rgba, reference->videoFrame().rgba,
+                               Core::VideoRaster::FrameBytes) == 0;
+        };
+        if (!equal())
+            return 1;
+        board->runCycles(board->cyclesPerFrame() - half);
+        reference->runCycles(reference->cyclesPerFrame() - half);
+        if (!equal())
+            return 1;
+        board->runCycles(board->cyclesPerFrame());
+        reference->runCycles(reference->cyclesPerFrame());
+        if (!board->vdp().completedRaster() || !equal())
+            return 1;
+        // Intercale lotes de TAB e apresentação normal com a mesma entrada nas duas placas.
+        for (int n = 0; n < 128; ++n)
+        {
+            const bool skip = n % 16 < 14;
+            if (skip)
+                board->skipNextRaster();
+            for (auto *machine : {board.get(), reference.get()})
+            {
+                machine->setButtons(0, n % 32 < 5 ? Common::mask(Common::Button::A) : 0);
+                machine->runCycles(machine->cyclesPerFrame());
+            }
+            const auto *raster = board->vdp().completedRaster();
+            if (board->vdp().state().status != reference->vdp().state().status ||
+                board->cpu().state().pc != reference->cpu().state().pc ||
+                (!skip && (!raster || !equal() || !gpu.verify(*raster, reference->videoFrame().rgba))))
+                return 1;
+        }
+        if (gpu.mismatches())
+            return 1;
+        board->deferComposition(false);
+        if (!equal())
+            return 1;
+        return 0;
+    }
 }
 
 int main(int argc, char **argv)
@@ -97,70 +188,12 @@ int main(int argc, char **argv)
         if (!input)
             return 1;
         std::vector<std::uint8_t> rom((std::istreambuf_iterator<char>(input)), {});
-        auto board = std::make_unique<Core::SG1000>(Core::Cartridge(argv[i], std::move(rom), argv[i]));
-        using Clock = std::chrono::steady_clock;
-        const auto initial = board->saveState();
-        const auto begin = Clock::now();
-        for (int frame = 0; frame < 300; ++frame)
-            board->runCycles(board->cyclesPerFrame());
-        const auto cpu = Clock::now() - begin;
-        board->loadState(initial);
-        board->deferComposition(true);
-        const auto start = Clock::now();
-        for (int frame = 0; frame < 300; ++frame)
-        {
-            board->runCycles(board->cyclesPerFrame());
-            const auto *raster = board->vdp().completedRaster();
-            if (!raster || !gpu->submit(*raster))
-                return 1;
-        }
-        if (!gpu->waitIdle())
-            return 1;
-        const auto direct = Clock::now() - start;
-        std::printf("ms/frame CPU %.3f, GPU direct %.3f (no window)\n",
-                    std::chrono::duration<double, std::milli>(cpu).count() / 300,
-                    std::chrono::duration<double, std::milli>(direct).count() / 300);
-        auto reference = std::make_unique<Core::SG1000>(board->cartridge());
-        reference->loadState(initial);
-        board->loadState(initial);
-        const auto before = gpu->frames();
-        for (int frame = 0; frame < 300; ++frame)
-        {
-            board->runCycles(board->cyclesPerFrame());
-            reference->runCycles(reference->cyclesPerFrame());
-            const auto *raster = board->vdp().completedRaster();
-            if (!raster || !gpu->verify(*raster, reference->videoFrame().rgba))
-                return 1;
-        }
-        std::printf("%s: %llu GPU frames, %llu total mismatches\n", argv[i],
-                    (unsigned long long)(gpu->frames() - before), (unsigned long long)gpu->mismatches());
-        if (gpu->frames() - before != 300 || gpu->mismatches())
-            return 1;
-
-        // Snapshot durante a linha ativa. O quadro parcial precisa sobreviver sem a textura.
-        const auto half = board->cyclesPerFrame() / 2;
-        board->runCycles(half);
-        reference->runCycles(half);
-        const auto partial = board->saveRewindState();
-        board->loadState(partial);
-        const auto equal = [&]()
-        {
-            return std::memcmp(board->videoFrame().rgba, reference->videoFrame().rgba,
-                               Core::TMS9918::FrameBytes) == 0;
-        };
-        if (!equal())
-            return 1;
-        board->runCycles(board->cyclesPerFrame() - half);
-        reference->runCycles(reference->cyclesPerFrame() - half);
-        if (!equal())
-            return 1;
-        board->runCycles(board->cyclesPerFrame());
-        reference->runCycles(reference->cyclesPerFrame());
-        if (!board->vdp().completedRaster() || !equal())
-            return 1;
-        board->deferComposition(false);
-        if (!equal())
-            return 1;
+        const auto extension = std::filesystem::path(argv[i]).extension();
+        const int result = extension == ".sms" || extension == ".SMS"
+                               ? checkRom<Core::MasterSystem>(*gpu, argv[i], std::move(rom))
+                               : checkRom<Core::SG1000>(*gpu, argv[i], std::move(rom));
+        if (result)
+            return result;
     }
     gpu.reset();
     SDL_Quit();

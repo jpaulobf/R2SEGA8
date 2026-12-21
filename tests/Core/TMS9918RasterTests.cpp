@@ -375,12 +375,60 @@ namespace
         }
         check(rejected, "Invalid active output cell accepted");
     }
+
+    void fastForward()
+    {
+        auto reference = scene();
+        auto fast = scene();
+        auto initial = std::make_unique<VDP::State>(reference->state());
+        initial->registers[1] |= 0x20;
+        for (unsigned i = 0; i < 5; ++i)
+        {
+            auto *sprite = initial->vram.data() + 0x3f80 + 4 * i;
+            sprite[0] = 30;
+            sprite[1] = 12;
+            sprite[2] = 0;
+            sprite[3] = 3;
+        }
+        initial->vram[0x3f80 + 20] = 0xd0;
+        initial->vram[0x2800] = 0xff;
+        fast->deferComposition(true);
+        for (auto *chip : {reference.get(), fast.get()})
+        {
+            chip->restore(*initial);
+            chip->setSpriteUnlimited(false);
+            seek(*chip, 0, 0);
+            chip->runMasterTicks(VDP::MasterTicksPerFrame);
+            chip->readStatus();
+        }
+        const auto *held = fast->completedRaster();
+        check(held != nullptr, "Missing first raster");
+        fast->skipNextRaster();
+        for (auto *chip : {reference.get(), fast.get()})
+        {
+            reg(*chip, 7, 0x67);
+            seek(*chip, 31, 12);
+            check(!(chip->state().status & 0x20), "Early sprite collision");
+            chip->runMasterTicks(2);
+            check((chip->readStatus() & 0x60) == 0x60, "Lost collision or fifth sprite");
+            seek(*chip, VDP::Height, 0);
+            check(chip->interrupt() && (chip->readStatus() & 0x80), "Lost VBlank");
+            seek(*chip, 0, 0);
+        }
+        check(fast->completedRaster() == held && fast->state().completedFrames == reference->state().completedFrames,
+              "Skipped frame must keep the last image and advance the emulated clock");
+        fast->runMasterTicks(VDP::MasterTicksPerFrame);
+        reference->runMasterTicks(VDP::MasterTicksPerFrame);
+        check(fast->completedRaster() != held && std::equal(reference->frame().rgba,
+              reference->frame().rgba + VDP::FrameBytes, fast->frame().rgba), "Incorrect frame after fast-forward");
+    }
 } // namespace
 
 int main()
 {
     try
     {
+        fastForward();
         colors();
         blanking();
         tables();

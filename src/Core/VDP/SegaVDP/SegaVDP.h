@@ -4,6 +4,7 @@
 #include <memory>
 #include <cstdint>
 #include "../VideoFrame.h"
+#include "../VideoRaster.h"
 
 namespace R2SEGA8::Core
 {
@@ -160,6 +161,13 @@ namespace R2SEGA8::Core
 
         // Retorna o último quadro completo; no Game Gear expõe apenas a área central.
         VideoFrame frame() const;
+        void deferComposition(bool enabled);
+        bool deferred() const { return deferred_ != nullptr; }
+        const VideoRaster *completedRaster() const;
+        void skipNextRaster()
+        {
+            skipRaster_ = deferred() && !state_.line && !state_.dot && !state_.masterPhase;
+        }
         void setVideoFilters(bool dithering, bool transparency);
 
         // Ativa ou desativa a apresentação do fundo.
@@ -245,7 +253,12 @@ namespace R2SEGA8::Core
         // Derivados dos sprites da linha; restaurados a partir do snapshot sem alterar seu formato.
         std::array<std::uint8_t, Width> spritePixels_{}, spriteOverlaps_{};
         using Image = std::array<std::uint8_t, FrameBytes>;
-        std::array<Image, 2> images_{};
+        mutable std::array<Image, 2> images_{};
+        std::unique_ptr<std::array<VideoRaster, 2>> deferred_;
+        std::array<bool, 2> recorded_{};
+        bool recording_ = false, skipRaster_ = false;
+        std::array<std::uint8_t, 48> smsColors_{};
+        void materialize(unsigned index, Image &image) const;
 
         // Captura cores no instante do dot, antes que uma escrita na CRAM as altere.
         // Zero indica camada ausente. As cores da paleta têm alfa 255, inclusive o preto.

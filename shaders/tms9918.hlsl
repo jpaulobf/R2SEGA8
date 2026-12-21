@@ -14,6 +14,14 @@ void main(uint3 id : SV_DispatchThreadID)
 {
     uint index = id.y * 256 + id.x;
     uint cell = raster.Load(4 * (index));
+    // SMS: duas cores de 6 bits capturadas antes da próxima escrita na CRAM.
+    if (cell & 0x80000000u)
+    {
+        bool sprite = (cell & 0x3000u) == 0x1000u; // Presente e sem prioridade do fundo.
+        uint rgb = sprite ? cell >> 6 : cell;
+        image[id.xy] = float4(rgb & 3, (rgb >> 2) & 3, (rgb >> 4) & 3, 3) / 3.0;
+        return;
+    }
     uint color = (cell >> 20) & 15;
     if (cell & (1u << 24))
     {

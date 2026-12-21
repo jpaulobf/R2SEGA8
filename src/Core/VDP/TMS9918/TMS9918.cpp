@@ -19,7 +19,7 @@ namespace R2SEGA8::Core
     void TMS9918::reset()
     {
         recorded_.fill(0);
-        recording_ = false;
+        recording_ = skipRaster_ = false;
         state_.registers.fill(0);
         state_.background.fill({});
         state_.outputMode = state_.outputStart = state_.outputWidth = 0;
@@ -542,7 +542,7 @@ namespace R2SEGA8::Core
             snapshotImages(state_);
             deferred_.reset();
         }
-        recording_ = false;
+        recording_ = skipRaster_ = false;
         recorded_.fill(0);
         if (!enabled)
         {
@@ -625,7 +625,19 @@ namespace R2SEGA8::Core
     {
         clockMemory();
         if (state_.line < Height && state_.dot < Width)
-            drawPixel();
+        {
+            if (!skipRaster_)
+                drawPixel();
+            else
+            {
+                // A CPU pode ler o status em qualquer dot. Preserve também as
+                // últimas células de texto (240) e gráficos (248) da linha.
+                if ((spritePixels_[SpriteMargin + state_.dot] & 0x20) && spritesEnabled())
+                    state_.status |= 0x20;
+                if (state_.dot >= 240)
+                    latchBackground();
+            }
+        }
         else if (spritesEnabled() && !(state_.status & 0x20))
         {
             // O manual da TI inclui coincidências fora da tela. Os dots de borda usam os
@@ -642,9 +654,13 @@ namespace R2SEGA8::Core
             {
                 // Publica um quadro estável antes de iniciar a próxima área ativa.
                 state_.status |= 0x80;
-                recorded_[state_.drawingImage] = recording_ ? Width * Height : 0;
-                state_.drawingImage ^= 1;
-                recorded_[state_.drawingImage] = 0;
+                if (!skipRaster_)
+                {
+                    recorded_[state_.drawingImage] = recording_ ? Width * Height : 0;
+                    state_.drawingImage ^= 1;
+                    recorded_[state_.drawingImage] = 0;
+                }
+                skipRaster_ = false;
                 ++state_.completedFrames;
             }
             else if (state_.line == LinesPerFrame)
@@ -697,7 +713,7 @@ namespace R2SEGA8::Core
     {
         validateSnapshot(state);
         recorded_.fill(0);
-        recording_ = false; // O histórico anterior ao snapshot não está disponível.
+        recording_ = skipRaster_ = false; // O histórico anterior ao snapshot não está disponível.
         state_ = state;
         // No dot zero o banco seguinte ainda vai ser transferido para a linha ativa.
         if (state_.dot == 0 || state_.dot >= DotsPerLine - SpriteMargin)

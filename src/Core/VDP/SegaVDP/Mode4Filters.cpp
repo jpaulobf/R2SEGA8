@@ -20,6 +20,7 @@ namespace R2SEGA8::Core
             filters_.reset();
             return;
         }
+        deferComposition(false);
         if (!filters_)
             filters_ = std::make_unique<Filters>();
         filters_->dithering = dithering;

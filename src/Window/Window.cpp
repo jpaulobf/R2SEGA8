@@ -355,14 +355,15 @@ namespace R2SEGA8::Window
                         }
 #ifdef _WIN32
                         // O protótipo compartilha o dispositivo do renderizador GPU da SDL.
-                        if (callbacks.raster && type == Common::SystemType::SG1000)
+                        const bool supportsGPU = type == Common::SystemType::SG1000 || type == Common::SystemType::MasterSystem;
+                        if (callbacks.raster && supportsGPU)
                         {
                             if (backend.active != DirectGPU)
                                 previousRenderer = backend.active;
                             backend.pending = DirectGPU;
                             backend.persist = false;
                         }
-                        else if (backend.active == DirectGPU && type != Common::SystemType::SG1000 && !backend.pending)
+                        else if (backend.active == DirectGPU && !supportsGPU && !backend.pending)
                             backend.pending = previousRenderer;
 #endif
                         // Atualiza somente após a aplicação confirmar o carregamento sem lançar exceção.

@@ -41,6 +41,7 @@ namespace R2SEGA8::Core
         else
         {
             const auto color = index < 32 ? state_.cram[index] : smsLegacyPalette[index - 32];
+            smsColors_[index] = color & 63;
             palette_[index] = {std::uint8_t((color & 3) * 85), std::uint8_t(((color >> 2) & 3) * 85),
                                std::uint8_t(((color >> 4) & 3) * 85), 255};
         }
@@ -96,6 +97,46 @@ namespace R2SEGA8::Core
             updateColor(i);
     }
 
+    void SegaVDP::deferComposition(bool enabled)
+    {
+        enabled = enabled && model_ == Model::MasterSystem && !filters_;
+        if (enabled == deferred())
+            return;
+        if (enabled)
+            deferred_ = std::make_unique<std::array<VideoRaster, 2>>();
+        else
+        {
+            for (unsigned i = 0; i < 2; ++i)
+                materialize(i, images_[i]);
+            deferred_.reset();
+        }
+        recording_ = skipRaster_ = false;
+        recorded_.fill(false);
+    }
+
+    const VideoRaster *SegaVDP::completedRaster() const
+    {
+        const auto i = state_.drawingImage ^ 1;
+        return recorded_[i] ? &(*deferred_)[i] : nullptr;
+    }
+
+    // Reconstrói RGBA somente para snapshots e consumidores que pedem a imagem na CPU.
+    void SegaVDP::materialize(unsigned index, Image &image) const
+    {
+        unsigned count = recorded_[index] ? Width * Height : 0;
+        if (!count && recording_ && index == state_.drawingImage)
+            count = state_.line * Width + (state_.dot < Width ? state_.dot : Width);
+        for (unsigned i = 0; i < count; ++i)
+        {
+            const auto cell = (*deferred_)[index].words[i];
+            const auto rgb = (cell & 0x3000u) == 0x1000u ? cell >> 6 : cell;
+            image[i * 4] = (rgb & 3) * 85;
+            image[i * 4 + 1] = ((rgb >> 2) & 3) * 85;
+            image[i * 4 + 2] = ((rgb >> 4) & 3) * 85;
+            image[i * 4 + 3] = 255;
+        }
+    }
+
     void SegaVDP::snapshot(Snapshot &s, bool rewind) const
     {
         s.chip = state_;
@@ -107,6 +148,8 @@ namespace R2SEGA8::Core
         s.spriteCount = spriteCount_;
         s.hardwareSpriteCount = hardwareSpriteCount_;
         s.images = images_;
+        for (unsigned i = 0; i < 2; ++i)
+            materialize(i, s.images[i]);
         // O histórico mostra quadros prontos. Os slots em disco mantêm a imagem original.
         if (rewind && filters_)
             s.images[state_.drawingImage ^ 1] = presentedImage();
@@ -162,6 +205,8 @@ namespace R2SEGA8::Core
         spriteCount_ = s.spriteCount;
         hardwareSpriteCount_ = s.hardwareSpriteCount;
         images_ = s.images;
+        recorded_.fill(false);
+        recording_ = skipRaster_ = false;
         if (filters_)
         {
             for (auto &frame : filters_->frames)
@@ -391,6 +436,11 @@ namespace R2SEGA8::Core
         for (unsigned i = 0; i < spriteCount_; ++i)
         {
             const auto &sprite = sprites_[i];
+            const auto &p = sprite.planes;
+            const auto pixels = spreadPlane[p[0]] | (spreadPlane[p[1]] << 1) |
+                                (spreadPlane[p[2]] << 2) | (spreadPlane[p[3]] << 3);
+            if (!pixels)
+                continue;
             const unsigned width = sprite.doubleWidth ? 16 : 8;
             for (unsigned offset = 0; offset < width; ++offset)
             {
@@ -398,9 +448,7 @@ namespace R2SEGA8::Core
                 if (x < 0 || x >= static_cast<int>(Width))
                     continue;
                 const unsigned bit = 7 - offset / (sprite.doubleWidth ? 2 : 1);
-                unsigned color = 0;
-                for (unsigned plane = 0; plane < 4; ++plane)
-                    color |= ((sprite.planes[plane] >> bit) & 1) << plane;
+                const unsigned color = (pixels >> (bit * 4)) & 15;
                 if (!color)
                     continue;
                 if (!spritePixels_[x])
@@ -476,6 +524,9 @@ namespace R2SEGA8::Core
         const unsigned x = state_.dot, y = state_.line - (activeLines_ - Height) / 2;
         if (y >= Height)
             return;
+        const bool phaser = phaserX_ >= 0 && phaserY_ >= 0;
+        if (skipRaster_ && !phaser)
+            return;
         const bool visible = x >= firstVisibleDot_;
         const bool mode4 = (state_.registers[0] & 4) != 0;
         unsigned paletteIndex = paletteBase_ + (state_.registers[7] & 15);
@@ -503,6 +554,16 @@ namespace R2SEGA8::Core
                 paletteIndex = paletteBase_ + color;
         }
         const unsigned sprite = visible && renderSprites_ ? spritePixels_[x] : 0;
+        if (recording_)
+        {
+            // A cor preta também pode ser opaca. O bit 12 indica presença, o 13 prioridade.
+            (*deferred_)[state_.drawingImage].words[y * Width + x] =
+                VideoRaster::MasterSystem | smsColors_[paletteIndex] |
+                (sprite ? 0x1000u | (smsColors_[paletteBase_ + sprite] << 6) : 0u) |
+                (backgroundPriority ? 0x2000u : 0u);
+            if (!phaser)
+                return;
+        }
         if (filters_)
         {
             auto &frame = filters_->frames[state_.drawingImage];
@@ -567,7 +628,10 @@ namespace R2SEGA8::Core
                 if (state_.line == 0 && state_.completedFrames == 0)
                     state_.horizontalScroll = state_.registers[8];
                 if (state_.line == 0)
+                {
+                    recording_ = deferred() && !skipRaster_;
                     state_.verticalScroll = state_.registers[9];
+                }
                 prepareBackgroundLine();
                 if (state_.registers[0] & 4)
                 {
@@ -659,6 +723,8 @@ namespace R2SEGA8::Core
                 if (++state_.line == activeLines_)
                 {
                     blankStart_ = Height;
+                    recorded_[state_.drawingImage] = recording_;
+                    recording_ = skipRaster_ = false;
                     state_.drawingImage ^= 1;
                     if (filters_)
                         filters_->cached = false;
@@ -672,6 +738,7 @@ namespace R2SEGA8::Core
 
     VideoFrame SegaVDP::frame() const
     {
+        materialize(state_.drawingImage ^ 1, images_[state_.drawingImage ^ 1]);
         const auto *pixels = presentedImage().data();
         // A área do portátil começa em (48, 24); o passo continua sendo o da imagem completa.
         if (model_ == Model::GameGear)

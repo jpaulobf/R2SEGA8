@@ -60,6 +60,7 @@ namespace R2SEGA8::Core
 
         // Consulta o VDP para depuração e validação, sem alterar latches ou sinais.
         const Core::TMS9918 &vdp() const { return vdp_; }
+        void skipNextRaster() { vdp_.skipNextRaster(); }
         void deferComposition(bool enabled) { vdp_.deferComposition(enabled); }
 
         // Consulta o PSG para diagnóstico sem consumir amostras nem alterar seus contadores.

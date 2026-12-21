@@ -52,6 +52,42 @@ namespace
         check(p[0] == r && p[1] == g && p[2] == b && p[3] == 255, "VDP pixel mismatch");
     }
 
+    void deferredMasterSystem()
+    {
+        for (auto model : {SegaVDP::Model::GameGear, SegaVDP::Model::GameGearSMS})
+        {
+            auto gg = std::make_unique<SegaVDP>(model);
+            gg->deferComposition(true);
+            check(!gg->deferred(), "Game Gear must keep its CPU renderer");
+        }
+        for (bool pal : {false, true})
+        {
+            auto sms = std::make_unique<SegaVDP>(pal);
+            const auto ticks = sms->linesPerFrame() * SegaVDP::DotsPerLine * 2;
+            reg(*sms, 0, 4);
+            write(*sms, 16, 3, {3, 12});
+            sms->deferComposition(true);
+            sms->runMasterTicks(20);
+            reg(*sms, 7, 1);
+            sms->runMasterTicks(ticks - 20);
+            check(sms->completedRaster(), "Missing SMS raster");
+            pixel(*sms, 9, 0, 255, 0, 0);
+            pixel(*sms, 10, 0, 0, 255, 0);
+            sms->skipNextRaster();
+            sms->runMasterTicks(ticks);
+            check(!sms->completedRaster(), "Skipped SMS raster was presented");
+            sms->runMasterTicks(ticks);
+            check(sms->completedRaster(), "No SMS raster after fast forward");
+            sms->runMasterTicks(20);
+            sms->setVideoFilters(true, false);
+            check(!sms->deferred(), "Mode 4 filter requires CPU composition");
+            reg(*sms, 7, 0);
+            sms->runMasterTicks(ticks - 20);
+            pixel(*sms, 9, 0, 0, 255, 0);
+            pixel(*sms, 10, 0, 255, 0, 0);
+        }
+    }
+
     void gameGear224Lines()
     {
         auto gg = std::make_unique<SegaVDP>(SegaVDP::Model::GameGear);
@@ -1339,6 +1375,7 @@ int main()
             pixel(*gg, 0, 0, 255, 0, 0);
             pixel(*gg, 1, 0, 0, 0, 255);
         }
+        deferredMasterSystem();
         graphicsIBackground();
         graphicsISprites();
         graphicsIIBackground();

@@ -1,5 +1,5 @@
 #pragma once
-#include "Core/VDP/TMS9918/TMS9918.h"
+#include "Core/VDP/VideoRaster.h"
 #include <SDL3/SDL_gpu.h>
 #include <SDL3/SDL_render.h>
 
@@ -13,10 +13,10 @@ namespace R2SEGA8::Systems
         VDPGPU &operator=(const VDPGPU &) = delete;
         ~VDPGPU();
         bool initialize(SDL_Renderer *renderer = nullptr);
-        SDL_Texture *present(const Core::TMS9918::Raster &raster);
-        bool submit(const Core::TMS9918::Raster &raster) { return ready_ && dispatch(raster, nullptr); }
+        SDL_Texture *present(const Core::VideoRaster &raster);
+        bool submit(const Core::VideoRaster &raster) { return ready_ && dispatch(raster, nullptr); }
         bool waitIdle() const { return ready_ && SDL_WaitForGPUIdle(device_); }
-        bool verify(const Core::TMS9918::Raster &raster, const std::uint8_t *reference)
+        bool verify(const Core::VideoRaster &raster, const std::uint8_t *reference)
         {
             return ready_ && download_ && reference && dispatch(raster, reference);
         }
@@ -25,7 +25,7 @@ namespace R2SEGA8::Systems
         std::uint64_t mismatches() const { return mismatches_; }
 
     private:
-        bool dispatch(const Core::TMS9918::Raster &raster, const std::uint8_t *rgba);
+        bool dispatch(const Core::VideoRaster &raster, const std::uint8_t *rgba);
         SDL_GPUDevice *device_ = nullptr;
         SDL_GPUComputePipeline *pipeline_ = nullptr;
         SDL_GPUBuffer *input_ = nullptr;

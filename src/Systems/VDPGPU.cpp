@@ -8,8 +8,8 @@
 
 namespace R2SEGA8::Systems
 {
-    using VDP = Core::TMS9918;
-    static_assert(VDP::Width == 256 && VDP::Height == 192 && VDP::Raster::SpriteStride == 65);
+    using VDP = Core::VideoRaster;
+    static_assert(VDP::Width == 256 && VDP::Height == 192 && VDP::SpriteStride == 65);
 
     VDPGPU::~VDPGPU()
     {
@@ -42,7 +42,7 @@ namespace R2SEGA8::Systems
             errors->Release();
         }
         if (FAILED(hr))
-            return SDL_SetError("Unable to compile TMS9918 compute shader");
+            return SDL_SetError("Unable to compile VDP compute shader");
         ownsDevice_ = !renderer;
         device_ = renderer ? SDL_GetGPURendererDevice(renderer)
                            : SDL_CreateGPUDevice(SDL_GPU_SHADERFORMAT_DXBC, false, "direct3d12");
@@ -63,7 +63,7 @@ namespace R2SEGA8::Systems
         code->Release();
         if (!pipeline_)
             return false;
-        const SDL_GPUBufferCreateInfo in{SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ, sizeof(VDP::Raster::words), 0};
+        const SDL_GPUBufferCreateInfo in{SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ, sizeof(VDP::words), 0};
         SDL_GPUTextureCreateInfo out{};
         out.type = SDL_GPU_TEXTURETYPE_2D;
         out.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
@@ -97,7 +97,7 @@ namespace R2SEGA8::Systems
             ready_ = download_ != nullptr;
         }
         if (ready_)
-            std::printf("VDPGPU: TMS9918 on %s, 256x192, %s\n", SDL_GetGPUDeviceDriver(device_),
+            std::printf("VDPGPU: SG-1000 / Master System on %s, 256x192, %s\n", SDL_GetGPUDeviceDriver(device_),
                         renderer ? "direct texture" : "CPU comparison enabled");
         return ready_;
 #else
@@ -105,18 +105,18 @@ namespace R2SEGA8::Systems
 #endif
     }
 
-    bool VDPGPU::dispatch(const Core::TMS9918::Raster &raster, const std::uint8_t *rgba)
+    bool VDPGPU::dispatch(const Core::VideoRaster &raster, const std::uint8_t *rgba)
     {
         auto *mapped = SDL_MapGPUTransferBuffer(device_, upload_, true);
         if (!mapped)
             return false;
-        std::memcpy(mapped, raster.words.data(), sizeof(VDP::Raster::words));
+        std::memcpy(mapped, raster.words.data(), raster.bytes());
         SDL_UnmapGPUTransferBuffer(device_, upload_);
         auto *cmd = SDL_AcquireGPUCommandBuffer(device_);
         if (!cmd)
             return false;
         const SDL_GPUTransferBufferLocation src{upload_, 0};
-        const SDL_GPUBufferRegion in{input_, 0, sizeof(VDP::Raster::words)};
+        const SDL_GPUBufferRegion in{input_, 0, raster.bytes()};
         auto *copy = SDL_BeginGPUCopyPass(cmd);
         SDL_UploadToGPUBuffer(copy, &src, &in, true);
         SDL_EndGPUCopyPass(copy);
@@ -169,7 +169,7 @@ namespace R2SEGA8::Systems
         return true;
     }
 
-    SDL_Texture *VDPGPU::present(const Core::TMS9918::Raster &raster)
+    SDL_Texture *VDPGPU::present(const Core::VideoRaster &raster)
     {
         if (!ready_ || !view_)
             return nullptr;

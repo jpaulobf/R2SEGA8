@@ -69,7 +69,7 @@ namespace R2SEGA8::Window
             if (const auto *raster = callbacks.raster(compatible && gpu->ready()))
                 directTexture = gpu->present(*raster);
         }
-        using VDP = Core::TMS9918;
+        using VDP = Core::VideoRaster;
         const auto frame = directTexture ? FrameView{nullptr, VDP::Width, VDP::Height, VDP::Width * 4}
                                          : callbacks.frame();
         if ((!frame.rgba && !directTexture) || !frame.width || !frame.height)
