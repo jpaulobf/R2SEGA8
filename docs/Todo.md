@@ -27,7 +27,8 @@ quando a funcionalidade estiver implementada e testada.
 ### Prioridade essencial
 
 - [x] **1. SRAM** — Gravar e restaurar arquivos `.sav` por jogo, independentemente dos save states. Verificar se o progresso persiste ao fechar e reabrir o emulador.
-- [ ] **2. Codemasters** — Implementar o mapeador e testar a troca de bancos.
+- [x] **2. Codemasters** — Troca de bancos e RAM volátil de 8 KiB testadas no Master System e no Game Gear, incluindo save states e rewind.
+  - [x] RAM adicional validada durante uma partida de *Ernie Els Golf* no Game Gear.
 
 ### Prioridade alta
 
