@@ -159,6 +159,7 @@ Use **1 estrela** se a ROM não abrir ou se o teste confirmar que ela não chega
 | Earthworm Jim | USA | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
 | Ecco - The Tides of Time | USA, Europe, Brazil | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
 | Ecco the Dolphin | USA, Europe, Brazil | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Ernie Els Golf | Europe | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
 | Evander Holyfield's 'Real Deal' Boxing | USA, Europe | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
 | F1 - World Championship Edition | Europe | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
 | F1 ~ Formula One | USA, Europe | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
@@ -183,7 +184,32 @@ Use **1 estrela** se a ROM não abrir ou se o teste confirmar que ela não chega
 | Halley Wars | USA, Europe, Brazil | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
 | Home Alone | USA, Europe, Brazil | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
 | Hook | USA | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Incredible Crash Dummies, The ~ Crash Dummy - Slick Bouya no Daichousen | World | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Incredible Hulk, The | USA, Europe | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Indiana Jones and the Last Crusade | USA, Europe, Brazil | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Iron Man X-O Manowar in Heavy Metal | USA | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Itchy & Scratchy Game, The | USA, Europe | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| James Pond II - Codename RoboCod | USA | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Jeopardy! | USA | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Jeopardy! - Sports Edition | USA | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Joe Montana Football | USA, Europe | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Journey from Darkness - Strider Returns | USA, Europe | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Judge Dredd | USA, Europe | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Junction | USA | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Jungle Book, The | USA | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Jungle Strike | USA | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Jurassic Park | USA, Europe, Brazil | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Kawasaki Superbike Challenge | USA | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| KLAX | USA, Europe | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
 | Krusty's Fun House | USA, Europe | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Land of Illusion Starring Mickey Mouse | USA, Europe, Brazil | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Last Action Hero | USA | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Legend of Illusion Starring Mickey Mouse | USA, Europe | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Lemmings | World | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Lion King, The | USA | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Lost World, The - Jurassic Park | USA | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Lucky Dime Caper Starring Donald Duck, The | USA, Europe, Brazil | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Madden 96 | USA, Europe | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
 | Ristar ~ Ristar - The Shooting Star | World | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
 | RoboCop versus The Terminator | USA, Europe | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
 | Sonic The Hedgehog 2 | World | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
