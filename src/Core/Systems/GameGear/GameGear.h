@@ -83,7 +83,8 @@ namespace R2SEGA8::Core
         std::vector<std::uint8_t> captureState(bool rewind) const;
         SegaMapper mapper_;
         IO::ControllerInput controls_;
-        SegaVDP vdp_{SegaVDP::Model::GameGear};
+        const bool smsMode_;
+        SegaVDP vdp_;
         SN76489 psg_{SN76489::DefaultClock, SN76489::DefaultSampleRate, SN76489::Variant::Sega, false, true};
     };
 }

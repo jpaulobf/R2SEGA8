@@ -11,7 +11,8 @@ namespace R2SEGA8::Core
     {
         std::vector<std::uint8_t> data;
         StateArchive ar(data);
-        std::uint32_t magic = 0x31534747, version = 2;
+        // Estados antigos do mesmo cartucho em modo nativo têm outra paleta e outra linha de Start.
+        std::uint32_t magic = 0x31534747, version = smsMode_ ? 3 : 2;
         std::uint64_t hash = Common::fnv1a64(cartridge_.rom()), size = cartridge_.rom().size();
         bool hasCartRam = !cartridge_.ram().empty();
         auto cpuState = cpu().snapshot();
@@ -48,7 +49,7 @@ namespace R2SEGA8::Core
         std::uint64_t hash = 0, size = 0;
         bool hasCartRam = false;
         ar(magic, version, hash, size, hasCartRam);
-        if (magic != 0x31534747 || version != 2 || hash != Common::fnv1a64(cartridge_.rom()) ||
+        if (magic != 0x31534747 || version != (smsMode_ ? 3u : 2u) || hash != Common::fnv1a64(cartridge_.rom()) ||
             size != cartridge_.rom().size())
             throw std::runtime_error("Save state is incompatible with this system or ROM.");
         auto cpuState = cpu().snapshot();
@@ -80,7 +81,19 @@ namespace R2SEGA8::Core
     }
 
     GameGear::GameGear(Core::Cartridge cartridge)
-        : Board(Common::SystemType::GameGear, std::move(cartridge), 8 * 1024), mapper_(cartridge_) {}
+        : Board(Common::SystemType::GameGear, std::move(cartridge), 8 * 1024), mapper_(cartridge_),
+          smsMode_(cartridge_.profile() == CartridgeProfile::GameGearSMS),
+          vdp_(smsMode_ ? SegaVDP::Model::GameGearSMS : SegaVDP::Model::GameGear)
+    {
+        // Sem BIOS, alguns jogos usam a pilha antes de LD SP. Com SP em $FFFF,
+        // o primeiro PUSH altera os bancos do mapeador em $FFFE e $FFFD.
+        if (!smsMode_)
+        {
+            auto state = cpu().state();
+            state.sp = 0xdff0;
+            cpu().setState(state);
+        }
+    }
 
     std::uint8_t GameGear::readMemory(std::uint16_t address) const
     {
@@ -100,13 +113,19 @@ namespace R2SEGA8::Core
     void GameGear::setInput(const Common::InputState &buttons)
     {
         controls_.setInput(buttons, vdp_.state().completedFrames);
+        // Em modo SMS, Start aciona a linha de Pause do Z80.
+        if (smsMode_)
+            cpu().setNMI((buttons[0] & Common::mask(Common::Button::Start)) != 0);
     }
 
     std::uint8_t GameGear::input(std::uint16_t port)
     {
-        // Perfil internacional NTSC; Start é uma linha ativa em zero, sem NMI.
+        // Perfil internacional NTSC. A leitura de Start é ativa em zero.
         if ((port & 0xff) == 0x00)
             return static_cast<std::uint8_t>(0x5f | ((controls_.buttons()[0] & Common::mask(Common::Button::Start)) ? 0 : 0x80));
+        // Sem cabo, a interface serial fica ociosa, sem dados pendentes nem erro.
+        if ((port & 0xff) == 0x05)
+            return 0;
         // O controle integrado ocupa as seis linhas inferiores; o conector externo não é emulado.
         if ((port & 0xc0) == 0xc0)
             return (port & 1) ? 0xff : static_cast<std::uint8_t>(controls_.joypad().readEven() | 0xc0);
