@@ -71,8 +71,11 @@ namespace
         else if (board.type() == Common::SystemType::MasterSystem && board.hasMemoryMap())
             std::printf("Master System (%s) supports Mode 4, Graphics I/II, PSG audio, VDP interrupts and basic controllers. Other mappers are pending.\n",
                         board.consoleProfile() == Common::ConsoleProfile::PAL ? "PAL" : "NTSC");
+        else if (board.type() == Common::SystemType::GameGear && loaded.profile() == Core::CartridgeProfile::GameGearSMS)
+            std::puts("Game Gear: SMS compatibility mode, Sega mapper, Start as Pause (NMI).");
         else if (board.type() == Common::SystemType::GameGear)
-            std::puts("Game Gear: Z80, Sega mapper, initial VDP, controls and stereo audio enabled.");
+            std::printf("Game Gear: Z80, %s mapper, initial VDP, controls and stereo audio enabled.\n",
+                        loaded.profile() == Core::CartridgeProfile::Codemasters ? "Codemasters" : "Sega");
         else
             std::puts("ROM loaded; system memory mapping is not implemented yet.");
         std::fflush(stdout);
@@ -368,7 +371,8 @@ int R2SEGA8::Systems::Engine::run()
         };
         callbacks.presentationSize = [&]() -> std::pair<unsigned, unsigned>
         {
-            if (board && board->type() == R2SEGA8::Common::SystemType::GameGear)
+            if (board && board->type() == R2SEGA8::Common::SystemType::GameGear &&
+                board->cartridge().profile() != R2SEGA8::Core::CartridgeProfile::GameGearSMS)
                 return {160, 144};
             return {256, 192};
         };
