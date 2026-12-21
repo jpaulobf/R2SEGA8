@@ -1,4 +1,5 @@
 #include "Systems/VDPGPU.h"
+#include "Window/VideoEffects.h"
 #include "Core/Systems/SG1000/SG1000.h"
 #include <SDL3/SDL.h>
 #include "Core/Systems/MasterSystem/MasterSystem.h"
@@ -10,10 +11,33 @@
 #include <fstream>
 #include <iterator>
 #include <memory>
+#include <type_traits>
 
 namespace
 {
     using namespace R2SEGA8;
+
+    bool displayEffects(Systems::VDPGPU &gpu, const Core::VideoRaster &raster, Core::VideoFrame source,
+                        bool dithering = false, bool transparency = false)
+    {
+        std::vector<std::uint8_t> darkened, expected(Core::VideoRaster::FrameBytes);
+        for (bool crop : {false, true})
+            for (unsigned level : {0u, 5u, 10u, 15u, 20u, 25u})
+            {
+                const unsigned left = crop ? 8 : 0;
+                const unsigned width = source.width - left;
+                if (level)
+                    Window::applyScanlines(source.rgba, source.pitch, width, source.height, left, level, darkened);
+                for (unsigned y = 0; y < source.height; ++y)
+                {
+                    const auto *row = level ? darkened.data() + y * width * 4 : source.rgba + y * source.pitch + left * 4;
+                    std::memcpy(expected.data() + y * Core::VideoRaster::Width * 4, row, width * 4);
+                }
+                if (!gpu.verify(raster, expected.data(), {crop, level, dithering, transparency}) || gpu.mismatches())
+                    return false;
+            }
+        return true;
+    }
 
     bool scenes(Systems::VDPGPU &gpu)
     {
@@ -74,7 +98,7 @@ namespace
         }
         std::printf("Synthetic: %llu GPU frames, %llu mismatches\n",
                     (unsigned long long)gpu.frames(), (unsigned long long)gpu.mismatches());
-        return gpu.frames() == 16 && !gpu.mismatches();
+        return gpu.frames() == 16 && !gpu.mismatches() && displayEffects(gpu, *direct->completedRaster(), vdp->frame());
     }
 
     bool mode4Scenes(Systems::VDPGPU &gpu)
@@ -115,7 +139,71 @@ namespace
                 !gpu.verify(*raster, cpu->frame().rgba) || gpu.mismatches())
                 return false;
         }
-        std::puts("Mode 4: 8 GPU frames, 0 mismatches");
+        if (!displayEffects(gpu, *direct->completedRaster(), cpu->frame()))
+            return false;
+        for (auto *vdp : {cpu.get(), direct.get()})
+        {
+            vdp->setVideoFilters(true, true);
+            vdp->runMasterTicks(VDP::MasterTicksPerFrame);
+        }
+        if (!displayEffects(gpu, *direct->completedRaster(), cpu->frame(), true, true))
+            return false;
+        std::puts("Mode 4: GPU frames and filters match");
+        return true;
+    }
+
+    bool filterScenes(Systems::VDPGPU &gpu)
+    {
+        using VDP = Core::SegaVDP;
+        auto initial = std::make_unique<VDP::Snapshot>();
+        auto expected = std::make_unique<VDP::Snapshot>();
+        auto actual = std::make_unique<VDP::Snapshot>();
+        auto &chip = initial->chip;
+        chip.registers = {4, 0x40, 15, 255, 7, 0x7f, 0, 0, 0, 0};
+        chip.cram[0] = 3;
+        chip.cram[1] = 48;
+        chip.cram[17] = 12;
+        initial->gameGearCram[0] = initial->gameGearCram[3] = 15;
+        initial->gameGearCram[34] = 240;
+        // A sprite mesh and a solid sprite behind a priority checkerboard.
+        chip.vram[0x3f00] = chip.vram[0x3f01] = 39;
+        chip.vram[0x3f02] = 0xd0;
+        chip.vram[0x3f80] = 96;
+        chip.vram[0x3f81] = 1;
+        chip.vram[0x3f82] = 104;
+        chip.vram[0x3f83] = 2;
+        chip.vram[0x3800 + 5 * 64 + 13 * 2 + 1] = 0x10;
+        for (auto model : {VDP::Model::MasterSystem, VDP::Model::GameGear})
+        {
+            auto cpu = std::make_unique<VDP>(model);
+            auto direct = std::make_unique<VDP>(model);
+            direct->deferComposition(true);
+            for (unsigned pattern : {0xaau, 0xccu})
+            {
+                for (unsigned row = 0; row < 8; ++row)
+                {
+                    chip.vram[row * 4] = chip.vram[32 + row * 4] = std::uint8_t(row & 1 ? ~pattern : pattern);
+                    chip.vram[64 + row * 4] = 255;
+                }
+                for (unsigned flags = 1; flags <= 3; ++flags)
+                {
+                    const bool smooth = flags & 1, transparent = flags & 2;
+                    for (auto *vdp : {cpu.get(), direct.get()})
+                    {
+                        vdp->setVideoFilters(smooth, transparent);
+                        vdp->restore(*initial);
+                        vdp->runMasterTicks(VDP::MasterTicksPerFrame);
+                    }
+                    cpu->snapshot(*expected, true);
+                    direct->snapshot(*actual, true);
+                    const auto *raster = direct->completedRaster();
+                    if (!raster || expected->images != actual->images ||
+                        !displayEffects(gpu, *raster, cpu->frame(), smooth, transparent))
+                        return false;
+                }
+            }
+        }
+        std::puts("Mode 4 meshes: GPU filters and rewind match");
         return true;
     }
 
@@ -151,6 +239,8 @@ namespace
             const auto *raster = direct->completedRaster();
             if (!raster || !raster->lcd() || !gpu.verify(*raster, cpu->frame().rgba) || gpu.mismatches())
                 return false;
+            if (!displayEffects(gpu, *raster, cpu->frame()))
+                return false;
             auto expected = std::make_unique<VDP::Snapshot>();
             auto actual = std::make_unique<VDP::Snapshot>();
             for (unsigned ticks : {0u, 89123u})
@@ -179,17 +269,28 @@ namespace
         const auto cpu = Clock::now() - begin;
         board->loadState(initial);
         board->deferComposition(true);
+        const auto bytesBefore = gpu.uploadedBytes();
+        Clock::duration submitted{};
         const auto start = Clock::now();
         for (int frame = 0; frame < 300; ++frame)
         {
             board->runCycles(board->cyclesPerFrame());
             const auto *raster = board->vdp().completedRaster();
+            const auto submitting = Clock::now();
             if (!raster || !gpu.submit(*raster))
                 return 1;
+            submitted += Clock::now() - submitting;
         }
+        const auto waiting = Clock::now();
         if (!gpu.waitIdle())
             return 1;
-        const auto direct = Clock::now() - start;
+        const auto end = Clock::now();
+        const auto direct = end - start;
+        std::printf("Upload %.0f bytes/frame, emulation %.1f us/frame, CPU submission %.1f us/frame, final wait %.1f us\n",
+                    (gpu.uploadedBytes() - bytesBefore) / 300.0,
+                    std::chrono::duration<double, std::micro>(waiting - start - submitted).count() / 300,
+                    std::chrono::duration<double, std::micro>(submitted).count() / 300,
+                    std::chrono::duration<double, std::micro>(end - waiting).count());
         std::printf("ms/frame CPU %.3f, GPU direct %.3f (no window)\n",
                     std::chrono::duration<double, std::milli>(cpu).count() / 300,
                     std::chrono::duration<double, std::milli>(direct).count() / 300);
@@ -258,6 +359,20 @@ namespace
         }
         if (gpu.mismatches())
             return 1;
+        if constexpr (!std::is_same_v<Board, Core::SG1000>)
+        {
+            board->setVideoFilters(true, true);
+            reference->setVideoFilters(true, true);
+            for (int frame = 0; frame < 16; ++frame)
+            {
+                board->runCycles(board->cyclesPerFrame());
+                reference->runCycles(reference->cyclesPerFrame());
+                const auto *raster = board->completedRaster();
+                if (!raster || !gpu.verify(*raster, reference->videoFrame().rgba, {false, 0, true, true}) ||
+                    gpu.mismatches() || !equal())
+                    return 1;
+            }
+        }
         board->deferComposition(false);
         if (!equal())
             return 1;
@@ -279,7 +394,7 @@ int main(int argc, char **argv)
         std::fprintf(stderr, "%s\n", SDL_GetError());
         return 1;
     }
-    if (!scenes(*gpu) || !mode4Scenes(*gpu) || !gameGearScenes(*gpu))
+    if (!scenes(*gpu) || !mode4Scenes(*gpu) || !gameGearScenes(*gpu) || !filterScenes(*gpu))
         return 1;
     for (int i = 1; i < argc; ++i)
     {

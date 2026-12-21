@@ -1,6 +1,6 @@
 #include "Window/ProfileStore.h"
 #include "Systems/EmulationWorker.h"
-#include "Common/Hash.h"
+#include "Core/Systems/MasterSystem/MasterSystem.h"
 #include "Window/Window.h"
 #include <chrono>
 #include <fstream>
@@ -84,6 +84,18 @@ namespace
         saved.audio.channels[3] = {false, 67};
         saved.keys[1][9] = SDLK_Q;
         saved.joystick[1] = true;
+        check(!saved.renderWithGPU, "GPU composition must be opt-in");
+        Window::RendererSelection backend;
+        backend.active = 2;
+        backend.requestGPU(true);
+        check(!backend.renderWithGPU && !backend.pending, "Unsupported GPU should stay on CPU");
+        backend.gpuAvailable = true;
+        backend.requestGPU(true);
+        check(backend.pending == Window::RendererSelection::DirectGPU, "GPU transition not queued");
+        backend.fallbackToCPU();
+        check(!backend.renderWithGPU && backend.gpuFailed && backend.pending == 2 && !backend.persist,
+              "GPU fallback lost the previous renderer");
+        saved.renderWithGPU = true;
         saved.renderer = 2;
         saved.scale = 5;
         saved.resolution = 3;
@@ -97,7 +109,7 @@ namespace
                   loaded->execution.rewindLevel == Common::RewindLevel::Precise &&
                   loaded->keys == saved.keys && loaded->joystick == saved.joystick &&
                   !loaded->audio.channels[3].enabled && loaded->audio.channels[3].volume == 67 &&
-                  loaded->renderer == 2 && loaded->scale == 5 && loaded->resolution == 3 && loaded->shader == saved.shader &&
+                  loaded->renderWithGPU && loaded->renderer == 2 && loaded->scale == 5 && loaded->resolution == 3 && loaded->shader == saved.shader &&
                   loaded->fullscreen == saved.fullscreen,
               "Incomplete profile round trip");
         saved.execution.scanlineLevel = 23;
@@ -111,25 +123,12 @@ namespace
             rejected = true;
         }
         check(rejected && store.restore(path).has_value(), "Invalid save replaced previous profile");
-        for (int version : {2, 1})
+        for (int version : {1, 2, 3})
         {
-            std::ifstream input(path, std::ios::binary);
-            std::string legacy, line;
-            while (std::getline(input, line) && line.find("checksum=") != 0)
-            {
-                if (line.find("renderer=") == 0 || (version == 1 &&
-                                                    (line.find("smoothDithering=") == 0 || line.find("enableTransparency=") == 0)))
-                    continue;
-                legacy += (line.find("version=") == 0 ? "version=" + std::to_string(version) : line) + "\n";
-            }
-            input.close();
-            const auto hash = Common::fnv1a64(reinterpret_cast<const std::uint8_t *>(legacy.data()), legacy.size());
-            std::ofstream(path, std::ios::binary) << legacy << "checksum=" << hash << "\n";
-            loaded = store.restore(path);
-            check(loaded && loaded->renderer == -1 && loaded->execution.smoothDithering == (version == 2) &&
-                      loaded->execution.enableTransparency == (version == 2) && loaded->execution.scanlineLevel == 25,
-                  "Legacy display settings lost");
+            std::ofstream(path) << "version=" << version << "\n";
+            check(!store.restore(path), "Obsolete profile accepted");
         }
+        store.save(path, {});
         std::ofstream(path, std::ios::app) << "extra";
         check(!store.restore(path), "Checksum failed to reject corruption");
         std::ofstream(path) << "version=99\n";
@@ -170,6 +169,146 @@ namespace
         auto *native = windows[0];
         SDL_free(windows);
         return native;
+    }
+
+    // Exercita o menu real com a placa parada em um ponto conhecido entre quadros.
+    void gpuSwitches(const fs::path &directory)
+    {
+        fs::create_directories("resources");
+        std::ofstream("resources/renderer.ini") << "software\n";
+        std::ofstream("video.sms", std::ios::binary) << std::string(32768, '\0');
+        std::unique_ptr<Core::MasterSystem> board;
+        Window::Profile active;
+        Window::Callbacks callbacks;
+        callbacks.profileDirectory = directory;
+        callbacks.executionSettings = [&]
+        { return active.execution; };
+        callbacks.setExecutionSettings = [&](const auto &s)
+        { active.execution = s; };
+        callbacks.audioSettings = [&]
+        { return active.audio; };
+        callbacks.setAudioSettings = [&](const auto &s)
+        { active.audio = s; };
+        callbacks.playerUsesJoystick = [](unsigned)
+        { return false; };
+        callbacks.setPlayerJoystick = [](unsigned, bool) {};
+        callbacks.setKeyboardMapping = [](const auto &) {};
+        callbacks.hasRom = [&]
+        { return board != nullptr; };
+        callbacks.consoleProfileAvailable = []
+        { return true; };
+        callbacks.openRom = [&](Core::Cartridge cart, Common::SystemType, const auto &)
+        {
+            board = std::make_unique<Core::MasterSystem>(std::move(cart));
+        };
+        callbacks.frame = [&]() -> Window::FrameView
+        {
+            if (!board)
+                return {};
+            const auto frame = board->videoFrame();
+            return {frame.rgba, frame.width, frame.height, frame.pitch};
+        };
+        callbacks.raster = [&](bool enabled) -> const Core::VideoRaster *
+        {
+            if (!board)
+                return nullptr;
+            board->deferComposition(enabled);
+            return board->completedRaster();
+        };
+        Window::Window window(std::move(callbacks), {256, 192});
+        window.open();
+        const auto refresh = [&]
+        {
+            check(window.processEvents(), "Window closed during GPU switch");
+            window.render();
+            window.render();
+        };
+        window.requestOpen(fs::absolute("video.sms"));
+        refresh();
+        refresh();
+        check(board && !board->deferred(), "Opening a game must default to CPU");
+        board->runCycles(board->cyclesPerFrame());
+        const auto toggle = [&]
+        {
+            const auto before = board->saveState();
+            const auto *main = ImGui::FindWindowByName("R2SEGA8");
+            const auto bar = ImHashStr("##MenuBar", 0, main->ID);
+            ImGui::ActivateItemByID(ImHashStr("Display", 0, bar));
+            window.render();
+            const auto *menu = ImGui::FindWindowByName("###Menu_00");
+            check(menu && menu->Active, "Display menu unavailable");
+            ImGui::ActivateItemByID(ImHashStr("Render with GPU", 0, menu->ID));
+            window.render();
+            refresh();
+            check(board->saveState() == before, "GPU switch changed machine state");
+        };
+        toggle();
+        check(board->deferred(), "GPU did not start");
+        board->runCycles(board->cyclesPerFrame());
+        refresh();
+        check(board->completedRaster(), "No GPU frame");
+        option(window, false, "Save Profile");
+        option(window, true, "Save Game Profile");
+        toggle();
+        check(!board->deferred() && std::string(SDL_GetRendererName(SDL_GetRenderer(mainWindow()))) == "software",
+              "Previous renderer not restored");
+        for (bool game : {false, true})
+        {
+            option(window, game, game ? "Restore Game Profile" : "Restore Profile");
+            refresh();
+            check(board->deferred(), "Profile lost GPU setting");
+            active.execution.scanlinesEnabled = true;
+            refresh();
+            check(board->deferred(), "Scanlines left GPU rendering");
+            active.execution.cropLeftEnabled = true;
+            active.execution.smoothDithering = active.execution.enableTransparency = true;
+            board->setVideoFilters(true, true);
+            board->runCycles(board->cyclesPerFrame());
+            refresh();
+            check(board->completedRaster(), "Combined filters need a GPU frame");
+            if (!game)
+            {
+                for (auto *label : {"Gauss Scanlines", "HQ2", "CRT", "CRT 3D", "ScaleFX", "None"})
+                {
+                    auto *main = ImGui::FindWindowByName("R2SEGA8");
+                    ImGui::ActivateItemByID(ImHashStr("Display", 0, ImHashStr("##MenuBar", 0, main->ID)));
+                    refresh();
+                    auto *menu = ImGui::FindWindowByName("###Menu_00");
+                    check(menu && menu->Active, "Display menu unavailable");
+                    ImGui::ActivateItemByID(menu->GetID("Shaders"));
+                    refresh();
+                    auto *submenu = ImGui::FindWindowByName("###Menu_01");
+                    check(submenu && submenu->Active, "Shaders submenu unavailable");
+                    ImGui::ActivateItemByID(submenu->GetID(label));
+                    refresh();
+                    check(board->deferred() && board->completedRaster(), "Shader disabled GPU composition");
+                    bool scaled = false;
+                    for (auto *list : ImGui::GetDrawData()->CmdLists)
+                        for (const auto &cmd : list->CmdBuffer)
+                            if (!cmd.UserCallback && cmd.GetTexID() != ImTextureID_Invalid)
+                            {
+                                auto *tex = reinterpret_cast<SDL_Texture *>(cmd.GetTexID());
+                                if (tex->w > 256 && tex->h > 192 && tex->format == SDL_PIXELFORMAT_RGBA32)
+                                    scaled = true;
+                            }
+                    check(scaled == (std::string(label) != "None"), "Unexpected shader texture");
+                }
+            }
+            active.execution.smoothDithering = active.execution.enableTransparency = false;
+            board->setVideoFilters(false, false);
+            active.execution.scanlinesEnabled = active.execution.cropLeftEnabled = false;
+            refresh();
+            check(board->deferred(), "GPU did not resume");
+            toggle();
+            check(!board->deferred(), "CPU did not resume");
+        }
+        toggle();
+        option(window, false, "Restore Factory Defaults");
+        refresh();
+        check(!board->deferred(), "Factory reset left GPU enabled");
+        std::string renderer;
+        std::ifstream("resources/renderer.ini") >> renderer;
+        check(renderer == "software", "GPU switch changed the saved driver");
     }
 
     // Opt-in hardware test. Run profile_tests --render-switches with a desktop.
@@ -482,6 +621,11 @@ int main(int argc, char **argv)
     try
     {
         Fixture fixture;
+        if (argc == 2 && std::string(argv[1]) == "--gpu-switches")
+        {
+            gpuSwitches(fixture.dir / "profiles");
+            return 0;
+        }
         if (argc == 2 && std::string(argv[1]) == "--render-switches")
         {
             renderSwitches();

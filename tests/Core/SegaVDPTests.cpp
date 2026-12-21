@@ -52,6 +52,37 @@ namespace
         check(p[0] == r && p[1] == g && p[2] == b && p[3] == 255, "VDP pixel mismatch");
     }
 
+    void rasterUpload()
+    {
+        using Raster = R2SEGA8::Core::VideoRaster;
+        auto frame = std::make_unique<Raster>();
+        auto dst = std::make_unique<std::array<std::uint32_t, Raster::MaxUploadBytes / 4>>();
+        for (unsigned y = 0; y < Raster::Height; ++y)
+            frame->words[Raster::Width * Raster::Height + y * Raster::SpriteStride] = 32;
+        check(frame->upload(dst->data()) == Raster::MaxUploadBytes, "Full SG-1000 sprite lists");
+
+        for (unsigned y = 0; y < Raster::Height; ++y)
+        {
+            auto *line = frame->words.data() + y * Raster::Width;
+            line[0] = Raster::Sega | Raster::LCD | Raster::Compact | (64u << 16);
+            for (unsigned i = 1; i < Raster::Width; ++i)
+                line[i] = y * Raster::Width + i;
+        }
+        // Última linha: uma troca de paleta exigiu a captura por pixel.
+        const unsigned last = Raster::LcdY + Raster::LcdHeight - 1;
+        frame->words[last * Raster::Width] = Raster::Sega | Raster::LCD;
+        const auto bytes = frame->upload(dst->data());
+        const auto firstRow = (*dst)[0] & ~Raster::Sega;
+        const auto lastRow = (*dst)[Raster::LcdHeight - 1] & ~Raster::Sega;
+        check(firstRow == Raster::LcdHeight && bytes == (lastRow + Raster::LcdWidth) * 4,
+              "LCD row boundaries");
+        check((*dst)[firstRow + Raster::Tiles] == Raster::LcdY * Raster::Width + Raster::Tiles + 10 &&
+                  (*dst)[firstRow + 59] == Raster::LcdY * Raster::Width + Raster::Sprites - 2 &&
+                  (*dst)[firstRow + 61] == Raster::LcdY * Raster::Width + Raster::Sprites,
+              "LCD scroll margins and sprite offset");
+        check((*dst)[lastRow] == last * Raster::Width + Raster::LcdX, "LCD per-pixel crop");
+    }
+
     void deferredMasterSystem()
     {
         for (auto model : {SegaVDP::Model::GameGear, SegaVDP::Model::GameGearSMS})
@@ -82,7 +113,7 @@ namespace
             check(sms->completedRaster(), "No SMS raster after fast forward");
             sms->runMasterTicks(20);
             sms->setVideoFilters(true, false);
-            check(!sms->deferred(), "Mode 4 filter requires CPU composition");
+            check(sms->deferred(), "Mode 4 filter stopped GPU capture");
             reg(*sms, 7, 0);
             sms->runMasterTicks(ticks - 20);
             pixel(*sms, 9, 0, 0, 255, 0);
@@ -1106,9 +1137,10 @@ namespace
         return bytes;
     }
 
-    void thinSkyDithering()
+    void thinSkyDithering(bool deferred)
     {
         auto sms = std::make_unique<SegaVDP>();
+        sms->deferComposition(deferred);
         normalTables(*sms);
         reg(*sms, 0, 4);
         write(*sms, 0x3f00, 1, {0xd0});
@@ -1133,13 +1165,14 @@ namespace
         }
     }
 
-    void mode4Filters()
+    void mode4Filters(bool deferred)
     {
         for (auto model : {SegaVDP::Model::MasterSystem, SegaVDP::Model::GameGear})
             for (unsigned pattern : {0xaau, 0xccu})
             {
                 auto instance = std::make_unique<SegaVDP>(model);
                 auto &vdp = *instance;
+                vdp.deferComposition(deferred);
                 const bool gg = model == SegaVDP::Model::GameGear;
                 const unsigned x = gg ? 0 : 48, y = gg ? 0 : 24;
                 normalTables(vdp);
@@ -1258,7 +1291,7 @@ namespace
         }
     }
 
-    void checkMasterClock(bool pal, bool gameGear)
+    void checkMasterClock(bool pal, bool gameGear, bool deferred = false)
     {
         auto create = [&]
         {
@@ -1274,11 +1307,12 @@ namespace
             command(*vdp, 0, 3);
             for (unsigned i = 0; i < 64; ++i)
                 vdp->writeData(0xff);
-            if (!gameGear)
+            if (!gameGear && !deferred)
                 vdp->setLightPhaserPosition(60, 10);
             return vdp;
         };
         auto single = create(), grouped = create();
+        grouped->deferComposition(deferred);
         constexpr unsigned lineTicks = SegaVDP::DotsPerLine * 2;
         unsigned elapsed = 0;
         auto advance = [&](unsigned ticks)
@@ -1327,6 +1361,9 @@ int main()
         checkMasterClock(false, false);
         checkMasterClock(true, false);
         checkMasterClock(false, true);
+        checkMasterClock(false, false, true);
+        checkMasterClock(true, false, true);
+        checkMasterClock(false, true, true);
         auto instance = std::make_unique<SegaVDP>();
         auto &vdp = *instance;
         command(vdp, 0x3fff, 1);
@@ -1384,6 +1421,7 @@ int main()
             pixel(*gg, 0, 0, 255, 0, 0);
             pixel(*gg, 1, 0, 0, 0, 255);
         }
+        rasterUpload();
         deferredMasterSystem();
         graphicsIBackground();
         graphicsISprites();
@@ -1400,8 +1438,11 @@ int main()
         sms1DisplayResume();
         lightPhaserSnapshot();
         midTileWrites();
-        thinSkyDithering();
-        mode4Filters();
+        for (bool deferred : {false, true})
+        {
+            thinSkyDithering(deferred);
+            mode4Filters(deferred);
+        }
         mode4Slots();
         midLinePaletteAndMasks(false);
         midLinePaletteAndMasks(true);
