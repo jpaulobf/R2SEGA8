@@ -51,21 +51,22 @@ namespace R2SEGA8::Core
         const auto &r = state_.registers;
         const unsigned y = state_.line;
         scrollX_ = (r[0] & 0x40) && y < 16 ? 0 : state_.horizontalScroll;
-        const unsigned base = (r[2] & 0x0e) << 10;
-        const unsigned mask = model_ == Model::GameGear ? 0x3fff : 0x3bff | ((r[2] & 1) << 10);
+        const bool extended = activeLines_ == 224;
+        const unsigned base = extended ? ((r[2] & 0x0c) << 10) + 0x700 : (r[2] & 0x0e) << 10;
+        const unsigned mask = model_ != Model::MasterSystem ? 0x3fff : 0x3bff | ((r[2] & 1) << 10);
         // R0 pode fixar as oito colunas da direita.
         const auto row = [&](unsigned tileY)
         {
             return BackgroundRow{(base + (tileY / 8) * 64) & mask, tileY & 7};
         };
-        backgroundRows_[0] = row((y + state_.verticalScroll) % 224);
+        backgroundRows_[0] = row((y + state_.verticalScroll) % (extended ? 256 : 224));
         backgroundRows_[1] = (r[0] & 0x80) ? row(y) : backgroundRows_[0];
     }
 
     void SegaVDP::updateTableMasks()
     {
         const auto &r = state_.registers;
-        const bool gg = model_ == Model::GameGear;
+        const bool gg = model_ != Model::MasterSystem;
         // Cada linha decodificada corresponde a quatro bytes da VRAM.
         lowPlaneMask_ = (gg ? 0x3fff : 0x003f | (r[3] << 6)) >> 2;
         highPlaneMask_ = (gg ? 0x3fff : 0x07ff | ((r[4] & 7) << 11)) >> 2;
@@ -75,7 +76,11 @@ namespace R2SEGA8::Core
     {
         const bool mode4 = (state_.registers[0] & 4) != 0;
         const bool legacy = legacyGraphics();
-        paletteBase_ = legacy && model_ == Model::MasterSystem ? 32 : 16;
+        // M4 + M2 + M1, com M3 desligado. O LCD continua exibindo 160 x 144.
+        const bool extended = model_ == Model::GameGear && (state_.registers[0] & 6) == 6 &&
+                              (state_.registers[1] & 0x18) == 0x10;
+        activeLines_ = extended ? 224 : Height;
+        paletteBase_ = legacy && model_ != Model::GameGear ? 32 : 16;
         if (!(state_.registers[1] & 0x40) || !(legacy || mode4))
             firstVisibleDot_ = Width;
         else
@@ -211,7 +216,7 @@ namespace R2SEGA8::Core
         spriteSelectionValid_ = true;
         const bool legacy = legacyGraphics();
         // A seleção continua com a tela apagada: o overflow independe de BLK.
-        if (line >= Height || (!legacy && !(state_.registers[0] & 0x04)))
+        if (line >= activeLines_ || (!legacy && !(state_.registers[0] & 0x04)))
             return;
         const unsigned base = (state_.registers[5] & (legacy ? 0x7f : 0x7e)) << 7;
         const unsigned height = (state_.registers[1] & 2) ? 16 : 8;
@@ -222,7 +227,7 @@ namespace R2SEGA8::Core
         {
             const auto y = !legacy && state_.dot == Width ? state_.spriteY[index]
                                                           : state_.vram[base + index * (legacy ? 4 : 1)];
-            if (y == 0xd0)
+            if (y == 0xd0 && activeLines_ == Height)
                 break;
             const unsigned row = (line - y - 1) & 0xff;
             if (row >= height * scale)
@@ -245,7 +250,7 @@ namespace R2SEGA8::Core
     unsigned SegaVDP::spritePatternAddress(unsigned tile, unsigned row) const
     {
         tile |= (state_.registers[6] & 4) << 6;
-        const unsigned mask = model_ == Model::GameGear ? 0x3fff : (0x27ff | ((state_.registers[6] & 3) << 11));
+        const unsigned mask = model_ != Model::MasterSystem ? 0x3fff : (0x27ff | ((state_.registers[6] & 3) << 11));
         return (tile * 32 + row * 4) & mask;
     }
 
@@ -285,7 +290,7 @@ namespace R2SEGA8::Core
         {
             const auto &r = state_.registers;
             const auto &selected = selectedSprites_[slot];
-            const unsigned base = ((r[5] & 0x7e) << 7) | ((model_ == Model::GameGear || (r[5] & 1)) ? 0x80 : 0);
+            const unsigned base = ((r[5] & 0x7e) << 7) | ((model_ != Model::MasterSystem || (r[5] & 1)) ? 0x80 : 0);
             const unsigned attribute = base + selected.index * 2;
             fetch.x = state_.vram[attribute];
             const unsigned tile = state_.vram[attribute + 1] & ((r[1] & 2) ? 0xfe : 0xff);
@@ -328,7 +333,7 @@ namespace R2SEGA8::Core
             }
             const unsigned index = selectedSprites_[i].index;
             // No 315-5124, R5 bit 0 mascara A7 das leituras de X e padrão.
-            const auto attribute = (base + ((model_ == Model::GameGear || (state_.registers[5] & 1)) ? 0x80 : 0) + index * 2) & 0x3fff;
+            const auto attribute = (base + ((model_ != Model::MasterSystem || (state_.registers[5] & 1)) ? 0x80 : 0) + index * 2) & 0x3fff;
             auto &sprite = sprites_[spriteCount_++];
             sprite.x = state_.vram[attribute] - ((state_.registers[0] & 8) ? 8 : 0);
             unsigned tile = state_.vram[(attribute + 1) & 0x3fff];
@@ -341,7 +346,7 @@ namespace R2SEGA8::Core
         hardwareSpriteCount_ = spriteCount_ < 8 ? spriteCount_ : 8;
         // Perfil SMS1: os últimos quatro sprites selecionados só ampliam verticalmente.
         for (unsigned i = 0; i < spriteCount_; ++i)
-            sprites_[i].doubleWidth = scale == 2 && (model_ == Model::GameGear || i >= 8 || i + 4 < hardwareSpriteCount_);
+            sprites_[i].doubleWidth = scale == 2 && (model_ != Model::MasterSystem || i >= 8 || i + 4 < hardwareSpriteCount_);
         prepareSpritePixels();
     }
 
@@ -432,7 +437,7 @@ namespace R2SEGA8::Core
         {
             if ((dot & 7) != 2)
             {
-                if (state_.line < Height)
+                if (state_.line < activeLines_)
                     fetchTile(1 + dot / 8, dot & 7);
             }
             else if ((dot & 31) != 26)
@@ -467,7 +472,10 @@ namespace R2SEGA8::Core
 
     void SegaVDP::drawPixel()
     {
-        const auto x = state_.dot, y = state_.line;
+        // Conserva o buffer de 192 linhas centralizado. As margens ainda participam do raster.
+        const unsigned x = state_.dot, y = state_.line - (activeLines_ - Height) / 2;
+        if (y >= Height)
+            return;
         const bool visible = x >= firstVisibleDot_;
         const bool mode4 = (state_.registers[0] & 4) != 0;
         unsigned paletteIndex = paletteBase_ + (state_.registers[7] & 15);
@@ -490,7 +498,7 @@ namespace R2SEGA8::Core
         }
         else if (visible && renderTiles_)
         {
-            const auto color = legacyBackgroundColor(x, y);
+            const auto color = legacyBackgroundColor(x, state_.line);
             if (color)
                 paletteIndex = paletteBase_ + color;
         }
@@ -551,7 +559,7 @@ namespace R2SEGA8::Core
         {
             if (phaserPulse_)
                 --phaserPulse_;
-            if (state_.dot == 0 && state_.line < Height)
+            if (state_.dot == 0 && state_.line < activeLines_)
             {
                 if (blankStart_ < Height && (state_.registers[1] & 0x40))
                     resumeSpriteEvaluation();
@@ -578,25 +586,25 @@ namespace R2SEGA8::Core
                 selectSprites((state_.line + 1) % linesPerFrame());
             if (!(state_.dot & 1) && (state_.registers[0] & 4))
             {
-                if (state_.line < Height || state_.line + 1u == linesPerFrame() ||
+                if (state_.line < activeLines_ || state_.line + 1u == linesPerFrame() ||
                     (state_.line + 2u == linesPerFrame() && state_.dot >= 318))
                     clockMode4();
                 else if (state_.accessPending)
                     serviceVRAM();
             }
             // Com scroll fino a trava vertical pode dividir a última célula móvel.
-            if (state_.dot == 192 && state_.line < Height && (state_.registers[0] & 0x84) == 0x84 && (scrollX_ & 7))
+            if (state_.dot == 192 && state_.line < activeLines_ && (state_.registers[0] & 0x84) == 0x84 && (scrollX_ & 7))
             {
                 fetchTile(23, 0, true);
                 fetchTile(23, 4);
                 fetchTile(23, 6);
             }
-            if (state_.line < Height && state_.dot < Width)
+            if (state_.line < activeLines_ && state_.dot < Width)
                 drawPixel();
             // O latch de colisão segue o processamento do pixel com atraso;
             // continua na borda direita para incluir o último pixel ativo.
             const unsigned collisionDelay = model_ == Model::MasterSystem ? 10 : 0;
-            if (state_.line < Height && state_.dot >= collisionDelay && state_.dot < Width + collisionDelay)
+            if (state_.line < activeLines_ && state_.dot >= collisionDelay && state_.dot < Width + collisionDelay)
                 detectSpriteCollision(state_.dot - collisionDelay);
             // O raster usa a origem do pixel ativo. Os instantes do Master System
             // foram comparados às leituras do SMS VDP Test.
@@ -604,7 +612,7 @@ namespace R2SEGA8::Core
             {
                 state_.horizontalScroll = state_.registers[8];
             }
-            if (state_.line == Height)
+            if (state_.line == activeLines_)
             {
                 if (state_.dot == HBlankEventDot - 1)
                     state_.status |= 0x80;
@@ -620,7 +628,7 @@ namespace R2SEGA8::Core
             if (state_.dot == HBlankEventDot + 1)
             {
                 const unsigned nextLine = (state_.line + 1) % linesPerFrame();
-                if (nextLine <= Height)
+                if (nextLine <= activeLines_)
                 {
                     if (state_.lineCounter == 0)
                     {
@@ -648,7 +656,7 @@ namespace R2SEGA8::Core
                         state_.status |= 0x20;
                     refreshCollisionPending_ = false;
                 }
-                if (++state_.line == Height)
+                if (++state_.line == activeLines_)
                 {
                     blankStart_ = Height;
                     state_.drawingImage ^= 1;
@@ -685,7 +693,7 @@ namespace R2SEGA8::Core
         state_.accessWrite = write;
         state_.accessPending = true;
         incrementAddress();
-        if (!(state_.registers[0] & 4) || !(state_.registers[1] & 0x40) || state_.line >= Height ||
+        if (!(state_.registers[0] & 4) || !(state_.registers[1] & 0x40) || state_.line >= activeLines_ ||
             (!state_.completedFrames && !state_.line && !state_.dot && !state_.masterPhase))
             serviceVRAM();
     }
@@ -777,7 +785,7 @@ namespace R2SEGA8::Core
                 updateDisplayMode();
             if (state_.accessPending && (!(state_.registers[0] & 4) || !(state_.registers[1] & 0x40)))
                 serviceVRAM();
-            if (index == 0 || index == 2)
+            if (index <= 2)
                 prepareBackgroundLine();
             if (index == 3 || index == 4)
                 updateTableMasks();
@@ -786,7 +794,7 @@ namespace R2SEGA8::Core
                 blankStart_ = Height;
                 refreshCollisionPending_ = false;
             }
-            else if (model_ == Model::MasterSystem && state_.line < Height &&
+            else if (model_ == Model::MasterSystem && state_.line < activeLines_ &&
                      ((oldR1 ^ state_.registers[1]) & 0x40))
             {
                 refreshCollisionPending_ = false;

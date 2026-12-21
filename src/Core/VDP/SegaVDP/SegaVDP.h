@@ -7,7 +7,7 @@
 
 namespace R2SEGA8::Core
 {
-    // Raster de 192 linhas com Graphics I/II e Mode 4 nos perfis Master System e Game Gear.
+    // Graphics I/II e Mode 4, incluindo 224 linhas no Game Gear.
     class SegaVDP
     {
     public:
@@ -118,7 +118,8 @@ namespace R2SEGA8::Core
         enum class Model
         {
             MasterSystem,
-            GameGear
+            GameGear,
+            GameGearSMS // VDP do portátil com paleta e área visível do Master System.
         };
 
         // Inicializa o modelo indicado com temporização NTSC.
@@ -141,13 +142,13 @@ namespace R2SEGA8::Core
         void writeControl(std::uint8_t value);
         void runMasterTicks(unsigned count);
 
-        // Contador vertical NTSC 192 linhas: 00–DA, D5–FF; leitura sem efeitos colaterais.
+        // No NTSC o salto de seis linhas ocorre após DA (192) ou EA (224).
         std::uint8_t verticalCounter() const
         {
             // A mudança ocorre no apagamento horizontal, antes do próximo pixel visível.
             const unsigned line = (state_.line + (state_.dot >= HBlankEventDot - 1 ? 1 : 0)) % linesPerFrame();
             return static_cast<std::uint8_t>(pal_ ? (line <= 0xf2 ? line : line - 57)
-                                                  : (line <= 0xda ? line : line - 6));
+                                                  : (line <= (activeLines_ == 224 ? 0xea : 0xda) ? line : line - 6));
         }
 
         // Informa se uma interrupção de linha ou quadro está habilitada e pendente.
@@ -206,6 +207,7 @@ namespace R2SEGA8::Core
         std::uint8_t phaserPulse_ = 0;
         std::uint8_t phaserLatch_ = 0;
         Model model_ = Model::MasterSystem;
+        unsigned activeLines_ = Height;
         std::uint8_t blankStart_ = Height;
         bool refreshCollisionPending_ = false;
         void resumeSpriteEvaluation();
