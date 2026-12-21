@@ -51,6 +51,8 @@ namespace R2SEGA8::Window
         SDL_Window *window = nullptr;
         SDL_Renderer *renderer = nullptr;
         RendererSelection backend;
+        static constexpr int DirectGPU = -2;
+        int previousRenderer = -1;
         using Shader = DisplayShader;
         Shader shader = Shader::None;
         VideoPresenter videoPresenter;
@@ -219,7 +221,7 @@ namespace R2SEGA8::Window
                 profile.joystick[i] = callbacks.playerUsesJoystick(i);
             profile.scale = displayScale;
             profile.shader = shader;
-            profile.renderer = backend.active;
+            profile.renderer = backend.active == DirectGPU ? previousRenderer : backend.active;
             profile.fullscreen = fullscreen;
             profile.resolution = fullscreenController.selected();
             return profile;
@@ -351,6 +353,18 @@ namespace R2SEGA8::Window
                                     stateSlot = slot;
                             }
                         }
+#ifdef _WIN32
+                        // O protótipo compartilha o dispositivo do renderizador GPU da SDL.
+                        if (callbacks.raster && type == Common::SystemType::SG1000)
+                        {
+                            if (backend.active != DirectGPU)
+                                previousRenderer = backend.active;
+                            backend.pending = DirectGPU;
+                            backend.persist = false;
+                        }
+                        else if (backend.active == DirectGPU && type != Common::SystemType::SG1000 && !backend.pending)
+                            backend.pending = previousRenderer;
+#endif
                         // Atualiza somente após a aplicação confirmar o carregamento sem lançar exceção.
                         romName = name;
                         updateTitle(); }),
@@ -475,7 +489,19 @@ namespace R2SEGA8::Window
 
         bool createRenderer(const char *driver)
         {
-            renderer = SDL_CreateRenderer(window, driver);
+            if (driver && std::string_view(driver) == SDL_GPU_RENDERER)
+            {
+                const auto props = SDL_CreateProperties();
+                if (!props)
+                    return false;
+                SDL_SetPointerProperty(props, SDL_PROP_RENDERER_CREATE_WINDOW_POINTER, window);
+                SDL_SetStringProperty(props, SDL_PROP_RENDERER_CREATE_NAME_STRING, SDL_GPU_RENDERER);
+                SDL_SetStringProperty(props, SDL_PROP_GPU_DEVICE_CREATE_NAME_STRING, "direct3d12");
+                renderer = SDL_CreateRendererWithProperties(props);
+                SDL_DestroyProperties(props);
+            }
+            else
+                renderer = SDL_CreateRenderer(window, driver);
             if (!renderer)
                 return false;
             const auto *selected = SDL_GetRendererName(renderer);
@@ -488,7 +514,7 @@ namespace R2SEGA8::Window
             rendererReady = ImGui_ImplSDLRenderer3_Init(renderer);
             if (!rendererReady)
                 return SDL_SetError("Unable to initialize the ImGui renderer backend.");
-            backend.active = rendererIndex(name);
+            backend.active = name == SDL_GPU_RENDERER ? DirectGPU : rendererIndex(name);
             attachResizeHook();
             focused = (SDL_GetWindowFlags(window) & SDL_WINDOW_INPUT_FOCUS) != 0;
             minimized = (SDL_GetWindowFlags(window) & SDL_WINDOW_MINIMIZED) != 0;
@@ -523,7 +549,8 @@ namespace R2SEGA8::Window
                     destroyRenderer();
                     replaceRenderWindow();
                 }
-                const char *driver = requested < 0 ? nullptr : renderBackends[requested].driver;
+                const char *driver = requested == DirectGPU ? SDL_GPU_RENDERER :
+                                     requested < 0 ? nullptr : renderBackends[requested].driver;
                 if (!createRenderer(driver))
                 {
                     const std::string error = SDL_GetError();
@@ -1031,7 +1058,7 @@ namespace R2SEGA8::Window
                 ImGui::EndPopup();
             }
             if (state.callbacks.frame)
-                state.videoPresenter.draw(state.callbacks.frame(), state.window, state.renderer, state.nativeSize,
+                state.videoPresenter.draw(state.window, state.renderer, state.nativeSize,
                                           state.displayWidth(), state.fullscreen, state.shader, state.callbacks, state.acceptsPointer());
             // Consome as consultas antes das ações, que podem invalidar os bytes apresentados.
             if (!fullscreen)

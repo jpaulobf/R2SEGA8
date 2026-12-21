@@ -17,6 +17,7 @@ namespace R2SEGA8::Core
         auto video = std::make_unique<TMS9918::State>(vdp_.state());
         auto audio = psg_.snapshot();
         auto ram = ram_, cartRam = cartridge_.ram();
+        vdp_.snapshotImages(*video);
         auto buttons = controls_.buttons();
         auto frame = controls_.frame();
         ar(magic, version, profile, hash, size);

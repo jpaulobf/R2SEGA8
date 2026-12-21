@@ -3,6 +3,7 @@
 #include "Common/AudioSettings.h"
 #include "Systems/KeyboardMapping.h"
 #include "Core/CPU/Z80/Z80.h"
+#include "Core/VDP/TMS9918/TMS9918.h"
 #include "Common/ExecutionSettings.h"
 #include "Common/SystemType.h"
 #include "Core/Cartridge/Cartridge.h"
@@ -87,6 +88,7 @@ namespace R2SEGA8::Window
 
         // Consulta o quadro para copiar à textura antes de emitir ações que possam invalidar seus bytes.
         std::function<FrameView()> frame;
+        std::function<const Core::TMS9918::Raster *(bool)> raster;
 
         // Geometria nativa para escala e proporção da janela.
         std::function<std::pair<unsigned, unsigned>()> presentationSize;

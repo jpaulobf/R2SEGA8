@@ -1,6 +1,7 @@
 #pragma once
 #include "../VideoFrame.h"
 #include <array>
+#include <memory>
 #include <cstdint>
 #include <initializer_list>
 
@@ -127,6 +128,17 @@ namespace R2SEGA8::Core
         // Expõe somente o último quadro completo; seus bytes permanecem válidos até o próximo clock/reset.
         VideoFrame frame() const;
 
+        // Histórico do raster em ordem de exibição. O consumidor vive fora do estado emulado.
+        struct Raster
+        {
+            static constexpr unsigned SpriteStride = 1 + 32 * 2;
+            std::array<std::uint32_t, Width * Height + Height * SpriteStride> words{};
+            void compose(std::uint8_t *rgba, unsigned pixels) const;
+        };
+        // Duas capturas acompanham os buffers do chip. Só o quadro concluído é apresentado.
+        void deferComposition(bool enabled);
+        const Raster *completedRaster() const;
+        void snapshotImages(State &snapshot) const;
         // Configura a próxima seleção: false mantém quatro sprites por linha; true permite até 32.
         void setSpriteUnlimited(bool enabled) { state_.spriteUnlimited = enabled; }
 
@@ -139,6 +151,11 @@ namespace R2SEGA8::Core
 
     private:
         State state_;
+        std::unique_ptr<std::array<Raster, 2>> deferred_;
+        mutable std::unique_ptr<std::array<std::uint8_t, FrameBytes>> cpuFrame_;
+        std::array<unsigned, 2> recorded_{};
+        bool recording_ = false;
+        void recordPixel(Raster &raster, bool sprites);
         bool renderSprites_ = true, renderTiles_ = true;
         // Incrementa e aplica a volta de 3FFF para 0000 ao endereço de acesso da CPU.
         void incrementAddress();
@@ -182,7 +199,8 @@ namespace R2SEGA8::Core
         void prepareSpritePixels(const std::array<Sprite, 32> &sprites, unsigned count);
 
         // Avança a saída da célula usando bytes e formato latentes, inclusive durante apagamento.
-        std::uint8_t backgroundColor();
+        void latchBackground();
+        std::uint8_t backgroundColor() const;
 
         // Converte a cor lógica em RGBA e desenha um pixel visível no quadro em construção.
         void drawPixel();

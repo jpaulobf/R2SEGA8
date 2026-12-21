@@ -2,6 +2,7 @@
 
 #include "DisplayMenu.h"
 #include "Window.h"
+#include "Systems/VDPGPU.h"
 #include <memory>
 #include <vector>
 
@@ -16,11 +17,12 @@ namespace R2SEGA8::Window
         VideoPresenter();
         ~VideoPresenter();
         void release();
-        void draw(FrameView frame, SDL_Window *window, SDL_Renderer *renderer, DisplaySize nativeSize,
+        void draw(SDL_Window *window, SDL_Renderer *renderer, DisplaySize nativeSize,
                   unsigned visibleWidth, FullscreenMode fullscreen, DisplayShader &shader,
                   Callbacks &callbacks, bool pointerAvailable);
 
     private:
+        std::unique_ptr<Systems::VDPGPU> gpu;
         SDL_Texture *videoTexture = nullptr, *shaderTexture = nullptr;
         DisplayShader initializedShader = DisplayShader::None;
         unsigned shaderSourceWidth = 0;

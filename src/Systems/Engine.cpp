@@ -1,4 +1,5 @@
 #include "Engine.h"
+#include "Core/Systems/SG1000/SG1000.h"
 #include "EmulationWorker.h"
 #include "Audio.h"
 #include "BoardFactory.h"
@@ -362,6 +363,14 @@ int R2SEGA8::Systems::Engine::run()
                 board->setRenderLayers(settings.renderSprites, settings.renderTiles);
                 board->setVideoFilters(settings.smoothDithering, settings.enableTransparency);
             }
+        };
+        callbacks.raster = [&](bool direct) -> const Core::TMS9918::Raster *
+        {
+            if (!board || board->type() != Common::SystemType::SG1000)
+                return nullptr;
+            auto &sg = static_cast<Core::SG1000 &>(*board);
+            sg.deferComposition(direct);
+            return sg.vdp().completedRaster();
         };
         callbacks.frame = [&]() -> R2SEGA8::Window::FrameView
         {
