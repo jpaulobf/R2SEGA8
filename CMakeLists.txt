@@ -28,6 +28,7 @@ add_library(r2sega8_core STATIC
     src/Core/VDP/SegaVDP/Mode4Filters.cpp
     src/Common/RomFile.cpp
     src/Core/Cartridge/Cartridge.cpp
+    src/Core/Cartridge/Eeprom93C46.cpp
     src/Core/Cartridge/SegaMapper.cpp
     src/Core/Board.cpp
     src/Core/Systems/SG1000/SG1000.cpp
