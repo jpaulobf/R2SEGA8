@@ -40,6 +40,93 @@ namespace
         }
     };
 
+    void testEeprom()
+    {
+        using namespace R2SEGA8;
+        Fixture fixture;
+        const auto base = fixture.directory / "saves";
+        std::filesystem::create_directories(base);
+        Systems::SaveStateStore store(base);
+        const auto legacy = base / "4-af63eb4c86020609.sav";
+        std::ofstream(legacy, std::ios::binary).put('x');
+        const auto makeCart = []
+        { return Core::Cartridge("serial.gg", {0x76}, "serial.gg", Core::CartridgeProfile::Eeprom93C46); };
+        auto board = std::make_unique<Core::GameGear>(makeCart());
+        const auto clock = [&](unsigned bit)
+        {
+            board->writeMemory(0x8000, 4 | (bit & 1));
+            board->writeMemory(0x8000, 6 | (bit & 1));
+            return board->readMemory(0x8000) & 1;
+        };
+        const auto command = [&](unsigned code)
+        {
+            board->writeMemory(0x8000, 0);
+            for (int i = 8; i >= 0; --i)
+                clock(code >> i);
+        };
+        const auto send = [&](unsigned word)
+        {
+            for (int i = 15; i >= 0; --i)
+                clock(word >> i);
+        };
+        const auto receive = [&](int bits)
+        {
+            unsigned word = 0;
+            while (bits--)
+                word = (word << 1) | clock(0);
+            return word;
+        };
+        board->writeMemory(0xfffc, 8);
+        check((board->readMemory(0x8000) & 3) == 3, "EEPROM must report ready during detection");
+        command(0x17f); // WRITE 63 antes de EWEN
+        send(0);
+        check(!board->cartridge().sramDirty(), "EEPROM must start write protected");
+        command(0x130); // EWEN
+        command(0x17f);
+        send(0x8ab5);
+        command(0x1bf); // READ 63
+        check(!(board->readMemory(0x8000) & 1) && receive(8) == 0x8a, "EEPROM read prefix");
+        const auto saved = board->saveState();
+        const auto rewind = board->saveRewindState();
+        check(receive(8) == 0xb5 && receive(16) == 0xffff, "EEPROM sequential read must wrap");
+        board->loadState(saved);
+        check(receive(8) == 0xb5, "Save state must resume the serial transfer");
+        auto legacyState = saved;
+        legacyState[4] = 4;
+        legacyState.resize(legacyState.size() - 10); // Remove EXT e o checksum da versão 6.
+        const auto checksum = Common::fnv1a64(legacyState);
+        for (unsigned i = 0; i < 8; ++i)
+            legacyState.push_back(static_cast<std::uint8_t>(checksum >> (8 * i)));
+        board->loadState(legacyState);
+        check(receive(8) == 0xb5, "Version 4 must preserve the EEPROM transfer");
+        board->loadState(rewind);
+        check(receive(8) == 0xb5, "Rewind must resume the serial transfer");
+        store.flushSram(*board);
+        check(std::filesystem::file_size(base / "4-af63eb4c86020609.eep") == 128 &&
+                  std::filesystem::file_size(legacy) == 1,
+              "EEPROM must preserve the separate legacy SRAM file");
+        auto cart = makeCart();
+        store.loadSram(cart, Common::SystemType::GameGear);
+        board = std::make_unique<Core::GameGear>(std::move(cart));
+        board->writeMemory(0xfffc, 8);
+        command(0x1bf);
+        check(receive(16) == 0x8ab5, "EEPROM word lost on reopen");
+        command(0x130);
+        command(0x1ff); // ERASE 63
+        command(0x1bf);
+        check(receive(16) == 0xffff, "EEPROM erase failed");
+        command(0x110); // WRAL
+        send(0x1234);
+        command(0x100); // EWDS
+        command(0x120); // ERAL protegido
+        command(0x180);
+        check(receive(16) == 0x1234 && receive(16) == 0x1234, "EEPROM write-all or disable failed");
+        command(0x130);
+        command(0x120);
+        command(0x180);
+        check(receive(16) == 0xffff, "EEPROM erase-all failed");
+    }
+
     template <class System>
     void testSram(const Fixture &fixture, R2SEGA8::Systems::SaveStateStore &store, System &board,
                   const char *name, const char *save, std::uint8_t marker)
@@ -218,6 +305,7 @@ int main()
         }
         testSram(fixture, store, sms, "renamed.sms", "3-af63eb4c86020609.sav", 0x42);
         testSram(fixture, store, *gg, "renamed.gg", "4-af63eb4c86020609.sav", 0x54);
+        testEeprom();
         std::cout << "Save state store tests passed\n";
     }
     catch (const std::exception &error)

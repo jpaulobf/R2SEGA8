@@ -219,6 +219,16 @@ int main()
         const auto frame = restored->videoFrame();
         check(frame.rgba[0] == 238 && frame.rgba[1] == 255 && frame.rgba[2] == 68,
               "Pending palette latch must be restored");
+        // A versão 2 terminava antes dos dois registradores EXT e do checksum.
+        auto legacy = saved;
+        legacy[4] = 2;
+        legacy.erase(legacy.end() - 10, legacy.end() - 8);
+        rewriteChecksum(legacy);
+        restored->output(2, 0);
+        restored->output(1, 0);
+        restored->loadState(legacy);
+        check(restored->input(1) == 0xff && restored->input(2) == 0xff,
+              "Legacy Game Gear states must reset the EXT registers");
         auto bad = saved;
         bad[0] ^= 1;
         const auto before = restored->saveState();

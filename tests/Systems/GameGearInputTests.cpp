@@ -47,6 +47,18 @@ int main()
         auto board = std::make_unique<Core::GameGear>(::R2SEGA8::Tests::loadCartridge(fixture.path));
         check(board->input(0) == 0xdf && board->input(0xdc) == 0xff && board->input(0xdd) == 0xff,
               "Released controls must expose an overseas NTSC Game Gear");
+        // Mortal Kombat II espera ler nas saídas o valor escrito durante a detecção do cabo.
+        board->output(0x9c02, 0x9c);
+        board->output(0x2201, 0x22);
+        check((board->input(0x0101) & 0x7f) == 0x3e && board->input(2) == 0x9c,
+              "EXT must combine latched outputs with disconnected inputs");
+        const auto parallel = board->saveRewindState();
+        board->output(2, 0);
+        check((board->input(1) & 0x7f) == 0x22, "Changing direction must preserve the data latch");
+        board->output(1, 0);
+        board->loadState(parallel);
+        check((board->input(1) & 0x23) == 0x22 && board->input(2) == 0x9c,
+              "Rewind must restore EXT data and direction");
         board->output(0x05, 0x38);
         check((board->input(0xa505) & 7) == 0, "Disconnected serial port must report idle status");
         board->setInput({mask(Button::Up) | mask(Button::A) | mask(Button::Start), mask(Button::Down) | mask(Button::Start)});
