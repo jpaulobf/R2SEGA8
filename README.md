@@ -39,7 +39,9 @@ For SG-1000, Master System and Game Gear, use **File > Save State** (**F5**)
 and **File > Load State** (**F6**). Select one of three per-ROM slots in
 **File > Save State Slot**. Master System states require the same NTSC/PAL
 console profile used when saving. Save states require version 5 on Master
-System, version 2 on Game Gear and version 1 on SG-1000. Rewind is available
+System and version 1 on SG-1000. Game Gear uses version 5 for native games,
+version 3 for SMS mode and version 6 for 93C46 cartridges. Older Game Gear
+states (versions 2 and 4) load with the parallel port reset. Rewind is available
 for all three systems.
 
 ### Auto-load Last Save-State
@@ -97,7 +99,10 @@ directly to cartridge SRAM. R2SEGA8 checks for changes every five seconds
 and writes pending changes on reset, ROM switch, unload and normal exit.
 Reset and PAL/NTSC changes preserve SRAM.
 
-Each save is a raw 32 KiB `.sav` file in the same folder as save states
+The Majors - Pro Baseball (USA) uses a 128-byte 93C46 EEPROM. R2SEGA8
+saves it in a separate `.eep` file and leaves any older `.sav` file intact.
+
+Sega SRAM saves are raw 32 KiB `.sav` files. Both formats use the save state folder
 (`%APPDATA%\R2SEGA8\R2SEGA8\saves` on Windows). The filename combines the
 system ID and ROM content hash, so renaming a ROM or opening it from a ZIP
 keeps the same save. Back up this folder before moving to another computer.
