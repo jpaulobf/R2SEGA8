@@ -21,6 +21,17 @@ namespace R2SEGA8::Core
             }
             return ~crc;
         }
+        // https://www.smspower.org/Development/CodemastersHeader
+        bool hasCodemastersHeader(const std::vector<std::uint8_t> &rom)
+        {
+            if (rom.size() < 0x8000 || rom[0x7fe0] * 0x4000u != rom.size())
+                return false;
+            const auto checksum = rom[0x7fe6] | (rom[0x7fe7] << 8);
+            const auto complement = rom[0x7fe8] | (rom[0x7fe9] << 8);
+            return checksum + complement == 0x10000 &&
+                   std::all_of(rom.begin() + 0x7fea, rom.begin() + 0x7ff0, [](auto byte)
+                               { return byte == 0; });
+        }
     } // namespace
 
     Cartridge::Cartridge(const std::filesystem::path &path, std::vector<std::uint8_t> rom, std::string romName,
@@ -37,11 +48,18 @@ namespace R2SEGA8::Core
         using Common::SystemType;
         suggested_ = Common::systemFromExtension(std::filesystem::u8path(romName).extension().u8string());
 
-        // MAME hash/sg1000.xml: The Castle (Japan), MPR-10159, 32 KiB + 8 KiB de RAM.
-        // Somente essa imagem catalogada recebe o perfil automaticamente; ROMs desconhecidas continuam simples.
-        profile_ = profile == CartridgeProfile::Automatic
-                       ? (rom_.size() == 0x8000 && crc32(rom_) == 0x092f29d6u ? CartridgeProfile::CastleRAM : CartridgeProfile::PlainROM)
-                       : profile;
+        profile_ = profile;
+        if (profile_ == CartridgeProfile::Automatic)
+        {
+            // MAME hash/sg1000.xml: The Castle (Japan), MPR-10159, 32 KiB + 8 KiB de RAM.
+            if (rom_.size() == 0x8000 && crc32(rom_) == 0x092f29d6u)
+                profile_ = CartridgeProfile::CastleRAM;
+            // MAME hash/gamegear.xml, chasehq (USA). O pino de modo SMS não consta no cabeçalho Sega.
+            else if (rom_.size() == 0x20000 && crc32(rom_) == 0xc8381defu)
+                profile_ = CartridgeProfile::GameGearSMS;
+            else
+                profile_ = hasCodemastersHeader(rom_) ? CartridgeProfile::Codemasters : CartridgeProfile::PlainROM;
+        }
         if (profile_ == CartridgeProfile::CastleRAM)
         {
             if (rom_.size() != 0x8000)

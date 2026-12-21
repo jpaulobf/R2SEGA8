@@ -14,7 +14,9 @@ namespace R2SEGA8::Core
     {
         Automatic,
         PlainROM,
-        CastleRAM
+        CastleRAM,
+        Codemasters,
+        GameGearSMS
     };
 
     // Campos do cabeçalho Sega encontrados na imagem, sem certificação de validade.
