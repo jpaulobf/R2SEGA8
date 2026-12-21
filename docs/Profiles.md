@@ -30,15 +30,13 @@ conteúdo descompactado da ROM. O nome externo do arquivo não interfere.
 
 | Arquivo | Finalidade | Versão atual |
 | --- | --- | --- |
-| `emulator.ini` | Configurações globais salvas pelo usuário | 3 |
-| `games/<id>.ini` | Configurações completas da ROM | 3 |
+| `emulator.ini` | Configurações globais salvas pelo usuário | 4 |
+| `games/<id>.ini` | Configurações completas da ROM | 4 |
 | `preferences.ini` | Dois Auto-Restore e Auto-load Last Save-State global | 1 |
 | `autoload/<id>.ini` | Preferência de auto-load da ROM | 1 |
 
-A versão 2 acrescenta **Smooth Dithering** e **Enable Transparency**. O
-emulador ainda lê perfis da versão 1 com os dois filtros desligados. O
-próximo salvamento explícito grava a versão 3, que acrescenta o renderizador.
-Perfis das versões 1 e 2 mantêm o renderizador em uso. O campo `renderer`
+O emulador aceita somente perfis da versão 4 e ignora arquivos de versões
+anteriores. A opção `renderWithGPU` começa desligada. O campo `renderer`
 segue a ordem de `renderBackends` em `DisplayMenu.h`. O valor -1 preserva
 o driver atual. **Restore Factory Defaults** pede a seleção automática da SDL.
 Restaurar perfis ou padrões mantém a preferência manual de `resources/renderer.ini`.

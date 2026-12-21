@@ -18,6 +18,8 @@ namespace R2SEGA8::Core
 
     void TMS9918::reset()
     {
+        recorded_.fill(0);
+        recording_ = skipRaster_ = false;
         state_.registers.fill(0);
         state_.background.fill({});
         state_.outputMode = state_.outputStart = state_.outputWidth = 0;
@@ -268,7 +270,7 @@ namespace R2SEGA8::Core
         state_.cpuAccessPending = false;
     }
 
-    std::uint8_t TMS9918::backgroundColor()
+    void TMS9918::latchBackground()
     {
         const unsigned videoMode = mode(), x = state_.dot;
         // O formato faz parte da célula carregada: trocar GI por Multicolor não reinterpreta seus bytes.
@@ -296,9 +298,13 @@ namespace R2SEGA8::Core
                 }
             }
         }
+    }
+
+    std::uint8_t TMS9918::backgroundColor() const
+    {
         if (!state_.outputValid)
             return state_.registers[7] & 15;
-        const unsigned pixel = x - state_.outputStart;
+        const unsigned pixel = state_.dot - state_.outputStart;
         if (state_.outputMode == 1)
             return (state_.pattern & (0x80 >> pixel)) ? state_.registers[7] >> 4 : state_.registers[7] & 15;
         const bool foreground = state_.outputMode == 4 ? pixel < 4 : (state_.pattern & (0x80 >> pixel)) != 0;
@@ -395,6 +401,8 @@ namespace R2SEGA8::Core
         const unsigned dot = state_.dot;
         if (!dot)
         {
+            if (!state_.line)
+                recording_ = deferred_ != nullptr;
             state_.sprites = state_.nextSprites;
             state_.spriteCount = state_.nextSpriteCount;
         }
@@ -466,7 +474,7 @@ namespace R2SEGA8::Core
                     // Bit 4 marca presença mesmo com cor zero. Bit 5 registra a sobreposição.
                     if (pixel)
                         pixel |= 0x20;
-                    if (!(pixel & 15))
+                    if (!recording_ && !(pixel & 15))
                         pixel |= sprite.attributes & 15;
                     pixel |= 0x10;
                 }
@@ -474,10 +482,120 @@ namespace R2SEGA8::Core
         }
     }
 
+    // Caminho excepcional para snapshots, filtros de CPU e troca de renderizador.
+    void TMS9918::Raster::compose(std::uint8_t *rgba, unsigned pixels) const
+    {
+        for (unsigned i = 0; i < pixels; ++i)
+        {
+            const auto cell = words[i];
+            unsigned color = (cell >> 20) & 15;
+            if (cell & (1u << 24))
+            {
+                const auto x = (cell >> 16) & 7;
+                const bool ink = cell & (1u << 19) ? x < 4 : (cell & (128u >> x)) != 0;
+                if (const auto tile = (cell >> (ink ? 12 : 8)) & 15)
+                    color = tile;
+            }
+            if (cell & (1u << 25))
+            {
+                const auto base = Width * Height + (i / Width) * SpriteStride;
+                for (unsigned n = 0; n < words[base]; ++n)
+                {
+                    const auto sprite = words[base + 1 + 2 * n];
+                    const auto ink = (sprite >> 8) & 15;
+                    if (!(sprite & (1u << 16)) || !ink)
+                        continue;
+                    const auto dx = i % Width + ((sprite & 0x8000) ? 32u : 0u) - (sprite & 255);
+                    const auto bit = dx >> ((sprite >> 18) & 1);
+                    if (bit < ((sprite & (1u << 17)) ? 16u : 8u) &&
+                        (words[base + 2 + 2 * n] & (0x8000u >> bit)))
+                    {
+                        color = ink;
+                        break;
+                    }
+                }
+            }
+            std::memcpy(rgba + i * 4, Palette[color], 4);
+        }
+    }
+
+    void TMS9918::snapshotImages(State &snapshot) const
+    {
+        if (deferred_)
+            for (unsigned i = 0; i < 2; ++i)
+            {
+                const auto pixels = i == state_.drawingImage && recording_ && state_.line < Height
+                                        ? state_.line * Width + (state_.dot < Width ? state_.dot : Width)
+                                        : recorded_[i];
+                (*deferred_)[i].compose(snapshot.images[i].data(), pixels);
+            }
+    }
+
+    void TMS9918::deferComposition(bool enabled)
+    {
+        if (enabled == bool(deferred_))
+            return;
+        if (enabled)
+            deferred_ = std::make_unique<std::array<Raster, 2>>();
+        else
+        {
+            snapshotImages(state_);
+            deferred_.reset();
+        }
+        recording_ = skipRaster_ = false;
+        recorded_.fill(0);
+        if (!enabled)
+        {
+            if (state_.dot == 0 || state_.dot >= DotsPerLine - SpriteMargin)
+                prepareSpritePixels(state_.nextSprites, state_.nextSpriteCount);
+            else
+                prepareSpritePixels(state_.sprites, state_.spriteCount);
+        }
+    }
+
+    const TMS9918::Raster *TMS9918::completedRaster() const
+    {
+        const auto i = state_.drawingImage ^ 1;
+        return deferred_ && recorded_[i] == Width * Height ? &(*deferred_)[i] : nullptr;
+    }
+
+    void TMS9918::recordPixel(Raster &raster, bool sprites)
+    {
+        const unsigned x = state_.dot, y = state_.line;
+        auto &words = raster.words;
+        if (!x)
+        {
+            unsigned pos = Width * Height + y * Raster::SpriteStride;
+            words[pos++] = state_.spriteCount;
+            for (unsigned i = 0; i < state_.spriteCount; ++i)
+            {
+                const auto &s = state_.sprites[i];
+                words[pos++] = s.x | (s.attributes << 8) | (unsigned(s.visible) << 16) |
+                               (unsigned(s.size == 16) << 17) | (unsigned(s.scale == 2) << 18);
+                words[pos++] = (s.left << 8) | s.right;
+            }
+        }
+        // Latches já buscados pelo chip, antes de selecionar bits, cores e prioridade.
+        const unsigned colors = state_.outputMode == 1 ? state_.registers[7] : state_.colors;
+        const bool tiles = renderTiles_ && (state_.registers[1] & 0x40) && state_.outputValid;
+        words[y * Width + x] = state_.pattern | (colors << 8) | (((x - state_.outputStart) & 7) << 16) |
+                               (unsigned(state_.outputMode == 4) << 19) | ((state_.registers[7] & 15) << 20) |
+                               (unsigned(tiles) << 24) | (unsigned(renderSprites_ && sprites) << 25);
+    }
+
     void TMS9918::drawPixel()
     {
         const auto backdrop = state_.registers[7] & 15;
-        const auto background = backgroundColor(); // Os latches continuam avançando mesmo com a saída apagada.
+        latchBackground();
+        if (recording_)
+        {
+            const bool sprites = spritesEnabled();
+            recordPixel((*deferred_)[state_.drawingImage], sprites);
+            if (sprites)
+                state_.status |= spritePixels_[SpriteMargin + state_.dot] & 0x20;
+            return;
+        }
+        const auto background = backgroundColor();
         unsigned color = (state_.registers[1] & 0x40) && renderTiles_ ? background : backdrop;
         if (!color)
             color = backdrop;
@@ -507,7 +625,19 @@ namespace R2SEGA8::Core
     {
         clockMemory();
         if (state_.line < Height && state_.dot < Width)
-            drawPixel();
+        {
+            if (!skipRaster_)
+                drawPixel();
+            else
+            {
+                // A CPU pode ler o status em qualquer dot. Preserve também as
+                // últimas células de texto (240) e gráficos (248) da linha.
+                if ((spritePixels_[SpriteMargin + state_.dot] & 0x20) && spritesEnabled())
+                    state_.status |= 0x20;
+                if (state_.dot >= 240)
+                    latchBackground();
+            }
+        }
         else if (spritesEnabled() && !(state_.status & 0x20))
         {
             // O manual da TI inclui coincidências fora da tela. Os dots de borda usam os
@@ -524,7 +654,13 @@ namespace R2SEGA8::Core
             {
                 // Publica um quadro estável antes de iniciar a próxima área ativa.
                 state_.status |= 0x80;
-                state_.drawingImage ^= 1;
+                if (!skipRaster_)
+                {
+                    recorded_[state_.drawingImage] = recording_ ? Width * Height : 0;
+                    state_.drawingImage ^= 1;
+                    recorded_[state_.drawingImage] = 0;
+                }
+                skipRaster_ = false;
                 ++state_.completedFrames;
             }
             else if (state_.line == LinesPerFrame)
@@ -576,6 +712,8 @@ namespace R2SEGA8::Core
     void TMS9918::restore(const State &state)
     {
         validateSnapshot(state);
+        recorded_.fill(0);
+        recording_ = skipRaster_ = false; // O histórico anterior ao snapshot não está disponível.
         state_ = state;
         // No dot zero o banco seguinte ainda vai ser transferido para a linha ativa.
         if (state_.dot == 0 || state_.dot >= DotsPerLine - SpriteMargin)
@@ -586,6 +724,13 @@ namespace R2SEGA8::Core
 
     VideoFrame TMS9918::frame() const
     {
+        if (const auto *raster = completedRaster())
+        {
+            if (!cpuFrame_)
+                cpuFrame_ = std::make_unique<std::array<std::uint8_t, FrameBytes>>();
+            raster->compose(cpuFrame_->data(), Width * Height);
+            return {cpuFrame_->data(), Width, Height, Width * 4, state_.completedFrames};
+        }
         return {state_.images[state_.drawingImage ^ 1].data(), Width, Height, Width * 4, state_.completedFrames};
     }
 }

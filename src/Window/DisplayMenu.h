@@ -30,14 +30,42 @@ namespace R2SEGA8::Window
         const char *driver;
     };
 
-    // Ordem persistida nos perfis desde a versão 3.
+    // A ordem define os índices salvos nos perfis.
     inline constexpr std::array renderBackends{
         RenderBackend{"Software", "software"}, RenderBackend{"DirectX", "direct3d11"},
         RenderBackend{"OpenGL", "opengl"}, RenderBackend{"Vulkan", "vulkan"}};
 
     struct RendererSelection
     {
-        int active = -1;
+        static constexpr int DirectGPU = -2;
+        int active = -1, previous = -1;
+        bool gpuAvailable = false, renderWithGPU = false, gpuFailed = false;
+        int cpuRenderer() const { return active == DirectGPU ? previous : active; }
+
+        void requestGPU(bool enable, int renderer = -1)
+        {
+            renderWithGPU = enable && gpuAvailable;
+            gpuFailed = false;
+            persist = false;
+            if (renderWithGPU)
+            {
+                previous = renderer >= 0 ? renderer : cpuRenderer();
+                pending = DirectGPU;
+            }
+            else if (renderer >= 0 || active == DirectGPU)
+                pending = renderer >= 0 ? renderer : previous;
+            else
+                pending.reset();
+        }
+
+        void fallbackToCPU()
+        {
+            renderWithGPU = false;
+            gpuFailed = true;
+            pending = previous;
+            persist = false;
+        }
+
         std::array<bool, renderBackends.size()> available{};
         std::optional<int> pending;
         bool persist = false;

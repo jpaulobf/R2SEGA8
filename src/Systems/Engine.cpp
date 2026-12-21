@@ -1,4 +1,5 @@
 #include "Engine.h"
+#include "Core/Systems/SG1000/SG1000.h"
 #include "EmulationWorker.h"
 #include "Audio.h"
 #include "BoardFactory.h"
@@ -6,6 +7,7 @@
 #include "Core/CPU/Z80/Disassembler.h"
 #include "Core/Systems/MasterSystem/MasterSystem.h"
 #include "FrameCounter.h"
+#include "FastForwardProcessor.h"
 #include "FramePacer.h"
 #include "Input.h"
 #include "PauseState.h"
@@ -115,6 +117,7 @@ int R2SEGA8::Systems::Engine::run()
             FastForward
         };
         LoopMode loopMode = LoopMode::Hardware;
+        FastForwardProcessor fastProcessor;
         R2SEGA8::Common::ExecutionSettings executionSettings;
         R2SEGA8::Common::AudioSettings audioSettings;
         R2SEGA8::Systems::Input input;
@@ -363,6 +366,13 @@ int R2SEGA8::Systems::Engine::run()
                 board->setVideoFilters(settings.smoothDithering, settings.enableTransparency);
             }
         };
+        callbacks.raster = [&](bool direct) -> const Core::VideoRaster *
+        {
+            if (!board)
+                return nullptr;
+            board->deferComposition(direct);
+            return board->completedRaster();
+        };
         callbacks.frame = [&]() -> R2SEGA8::Window::FrameView
         {
             if (!board)
@@ -478,6 +488,8 @@ int R2SEGA8::Systems::Engine::run()
             // Ao alternar o avanço rápido, reinicia a agenda e descarta o PCM anterior.
             if (loopMode == LoopMode::FastForward || nextMode == LoopMode::FastForward)
                 resetAudio = resetTiming = true;
+            if (loopMode != nextMode)
+                fastProcessor.setActive(nextMode == LoopMode::FastForward);
             loopMode = nextMode;
         };
         // Aplica as reinicializações solicitadas por eventos e menus.
@@ -507,6 +519,7 @@ int R2SEGA8::Systems::Engine::run()
         constexpr auto sramInterval = std::chrono::seconds(5);
         auto nextSramCheck = Clock::now() + sramInterval;
         Systems::EmulationWorker worker;
+        auto nextFastDisplay = Clock::time_point{};
         while (running)
         {
             bool presented = false;
@@ -521,7 +534,11 @@ int R2SEGA8::Systems::Engine::run()
             {
                 // A cadência da placa vale com ou sem sincronização da apresentação.
                 const bool fast = loopMode == LoopMode::FastForward;
-                const unsigned framesPerBatch = fast ? 8 : 4;
+                auto *batchBoard = board.get();
+                const bool fastGPU = fast && !debugActive && batchBoard->deferred();
+                const auto refresh = window.refreshPeriod();
+                const bool paceDisplay = fastGPU && refresh.count() > 0;
+                unsigned framesPerBatch = paceDisplay ? 32 : (fast ? 8 : 4);
                 const auto now = Clock::now();
                 const auto displayLead = loopMode == LoopMode::VSync ? window.refreshPeriod() / 2 : std::chrono::nanoseconds{};
                 // A margem do VSync vale só para o primeiro quadro. Quadros de recuperação precisam estar vencidos.
@@ -539,10 +556,15 @@ int R2SEGA8::Systems::Engine::run()
                         }
                         synchronizeLoop();
                         resetRuntime();
-                        if (emulationPaused || loopMode != LoopMode::FastForward || !timedBoard())
+                        if (emulationPaused || loopMode != LoopMode::FastForward || !timedBoard() ||
+                            board.get() != batchBoard)
                             break;
                         applyInput(input.update(inputEnabled, executionSettings));
                     }
+                    // Durante TAB só a apresentação segue o monitor. O clock emulado
+                    // continua livre e a entrada é consultada a cada quadro.
+                    if (paceDisplay && frame >= 6 && frame + 2 < framesPerBatch && Clock::now() >= nextFastDisplay)
+                        framesPerBatch = frame + 2;
                     if (rewinding)
                     {
                         if (const auto *state = rewind.step())
@@ -564,6 +586,9 @@ int R2SEGA8::Systems::Engine::run()
                             }
                             if (!debugActive || (breakpoints.empty() && !debugPauseRequested))
                             {
+                                // O penúltimo quadro é exibido enquanto o último roda no worker.
+                                if (fastGPU && frame + 2 < framesPerBatch && !executionSettings.rewindEnabled)
+                                    board->skipNextRaster();
                                 board->runCycles(board->cyclesPerFrame());
                                 debugSkipBreakpoint = false;
                             }
@@ -595,6 +620,13 @@ int R2SEGA8::Systems::Engine::run()
                         if (last && !debugActive && !window.isMinimized())
                         {
                             presented = true;
+                            if (paceDisplay)
+                            {
+                                const auto presentTime = Clock::now();
+                                if (nextFastDisplay > presentTime || nextFastDisplay + refresh < presentTime)
+                                    nextFastDisplay = presentTime;
+                                nextFastDisplay += refresh;
+                            }
                             const bool advanced = worker.duringPresentation(advance, [&](auto start)
                                                                             { window.render([&]
                                                                                             {

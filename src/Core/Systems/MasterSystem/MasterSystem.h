@@ -43,6 +43,10 @@ namespace R2SEGA8::Core
 
         // Retorna o último quadro completo do VDP.
         VideoFrame videoFrame() const override { return vdp_.frame(); }
+        void deferComposition(bool enabled) override { vdp_.deferComposition(enabled); }
+        bool deferred() const override { return vdp_.deferred(); }
+        const VideoRaster *completedRaster() const override { return vdp_.completedRaster(); }
+        void skipNextRaster() override { vdp_.skipNextRaster(); }
 
         // Controla a apresentação dos sprites e do fundo.
         void setRenderLayers(bool sprites, bool tiles) override

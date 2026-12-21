@@ -137,6 +137,15 @@ Manual selections are saved in `resources/renderer.ini`. Emulator and game
 profiles can override the renderer for the session. If a driver fails to start,
 R2SEGA8 falls back to Software.
 
+**Display > Render with GPU** is off by default. On Windows with Direct3D 12,
+it enables GPU video composition for SG-1000, Master System and Game Gear.
+Turning it off restores the previous renderer without restarting the game.
+Scanlines and left cropping work on the GPU for all three systems. Master System
+and Game Gear also support Smooth Dithering and Enable Transparency in Mode 4.
+All five built-in [shader presets](docs/SHADERS.md) run directly on the GPU
+without transferring the image back to the CPU. Emulator and game profiles
+store this option. Only version 4 profiles are loaded. Save states are unaffected.
+
 **Display > Console Region** selects Auto, NTSC or PAL for Master System. Auto
 uses PAL for ROM filenames tagged Europe or Australia and NTSC otherwise.
 Changing the profile restarts the loaded Master System game. PAL runs at about

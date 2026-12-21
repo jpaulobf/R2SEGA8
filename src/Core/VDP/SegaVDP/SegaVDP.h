@@ -4,6 +4,7 @@
 #include <memory>
 #include <cstdint>
 #include "../VideoFrame.h"
+#include "../VideoRaster.h"
 
 namespace R2SEGA8::Core
 {
@@ -160,13 +161,30 @@ namespace R2SEGA8::Core
 
         // Retorna o último quadro completo; no Game Gear expõe apenas a área central.
         VideoFrame frame() const;
+        void deferComposition(bool enabled);
+        bool deferred() const { return deferred_ != nullptr; }
+        const VideoRaster *completedRaster() const;
+        void skipNextRaster()
+        {
+            skipRaster_ = deferred() && !state_.line && !state_.dot && !state_.masterPhase;
+        }
         void setVideoFilters(bool dithering, bool transparency);
 
         // Ativa ou desativa a apresentação do fundo.
-        void setRenderTiles(bool enabled) { renderTiles_ = enabled; }
+        void setRenderTiles(bool enabled)
+        {
+            if (enabled != renderTiles_)
+                expandLine();
+            renderTiles_ = enabled;
+        }
 
         // Ativa ou desativa a apresentação dos sprites.
-        void setRenderSprites(bool enabled) { renderSprites_ = enabled; }
+        void setRenderSprites(bool enabled)
+        {
+            if (enabled != renderSprites_)
+                expandLine();
+            renderSprites_ = enabled;
+        }
 
         // Configura a seleção de sprites além do limite físico por linha.
         void setSpriteUnlimited(bool enabled) { spriteUnlimited_ = enabled; }
@@ -177,8 +195,13 @@ namespace R2SEGA8::Core
         void setLightPhaserPosition(int x, int y)
         {
             // Mover a mira impede novas detecções sem encurtar um pulso já emitido.
+            if (x >= 0 && y >= 0)
+                expandLine();
+            const bool resume = skipRaster_ && (phaserX_ < 0 || phaserY_ < 0) && x >= 0 && y >= 0;
             phaserX_ = x;
             phaserY_ = y;
+            if (resume)
+                prepareSpritePixels();
         }
         bool lightPhaserLight() const { return phaserPulse_ != 0; }
         bool takeLightPhaserLatch(std::uint8_t &value)
@@ -245,7 +268,23 @@ namespace R2SEGA8::Core
         // Derivados dos sprites da linha; restaurados a partir do snapshot sem alterar seu formato.
         std::array<std::uint8_t, Width> spritePixels_{}, spriteOverlaps_{};
         using Image = std::array<std::uint8_t, FrameBytes>;
-        std::array<Image, 2> images_{};
+        mutable std::array<Image, 2> images_{};
+        std::unique_ptr<std::array<VideoRaster, 2>> deferred_;
+        std::array<bool, 2> recorded_{};
+        bool recording_ = false, skipRaster_ = false;
+        std::array<std::uint16_t, 48> rasterColors_{};
+        unsigned rasterY() const { return state_.line - (activeLines_ - Height) / 2; }
+        unsigned rasterFlags() const { return VideoRaster::Sega | (model_ == Model::GameGear ? VideoRaster::LCD : 0); }
+        // Uma linha temporária preserva o restante da imagem anterior em snapshots parciais.
+        std::array<std::uint32_t, Width> rasterLine_{};
+        bool compact_ = false;
+        void beginLine();
+        void expandLine();
+        void recordTile(unsigned x);
+        void prepareCollisionMasks();
+        template <bool Deferred>
+        void runDots(unsigned dots);
+        void materialize(unsigned index, Image &image) const;
 
         // Captura cores no instante do dot, antes que uma escrita na CRAM as altere.
         // Zero indica camada ausente. As cores da paleta têm alfa 255, inclusive o preto.
@@ -267,13 +306,14 @@ namespace R2SEGA8::Core
             bool dithering = false, transparency = false, cached = false;
         };
         std::unique_ptr<Filters> filters_;
-        const Image &presentedImage() const;
+        const Image &presentedImage(const Image *source = nullptr) const;
         bool renderTiles_ = true, renderSprites_ = true, spriteUnlimited_ = true;
         // Avança o endereço de VRAM ou CRAM respeitando o espaço de 14 bits.
         void incrementAddress();
         bool legacyGraphics() const;
         unsigned legacyBackgroundColor(unsigned x, unsigned y) const;
         // Compõe o pixel atual de fundo, sprites e paleta.
+        template <bool Deferred>
         void drawPixel();
         // Atualiza a colisão com o atraso de processamento em relação ao pixel desenhado.
         void detectSpriteCollision(unsigned x);

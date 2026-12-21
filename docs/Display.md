@@ -48,6 +48,19 @@ reaplica o VSync. A nova janela evita que o formato de pixel do OpenGL
 interfira na criação da superfície do Vulkan ou na apresentação em Software.
 Uma falha de inicialização permite tentar o mesmo driver de novo pelo menu.
 
+**Display > Render with GPU** começa desmarcado. No Windows com Direct3D 12,
+a opção ativa a composição do VDP na GPU para SG-1000, Master System e Game Gear.
+Desmarcar restaura o renderizador anterior. Escolher outro driver em **Render**
+também desativa a composição na GPU. A troca preserva o jogo em andamento.
+
+Scanlines e o recorte de 8 pixels à esquerda funcionam na GPU nos três consoles.
+No modo 4 do Master System e do Game Gear, a GPU também aplica Smooth Dithering
+e Enable Transparency. Os quatro efeitos podem ser combinados.
+
+Os cinco [shaders](SHADERS.md) recebem a textura do VDP já filtrada.
+Escolher **None** remove o pós-processamento e mantém a composição na GPU.
+O [guia de migração para o R2MEGA](VDPGPU.md) descreve os passes e os testes.
+
 A escolha manual fica em `resources/renderer.ini`. Sem preferência, a SDL
 escolhe o driver inicial. A variável `SDL_RENDER_DRIVER` tem prioridade na
 inicialização, inclusive sobre o perfil automático do emulador. Depois disso,
@@ -57,7 +70,9 @@ renderizador da sessão.
 Para testar as trocas no Windows com os quatro drivers disponíveis, execute
 `build\profile_tests.exe --render-switches` em uma sessão gráfica. O teste
 usa preferências temporárias e uma imagem sintética. Ele percorre 27 trocas
-pelo menu, verifica o driver ativo e confere os pixels em Software. A suíte
+pelo menu, verifica o driver ativo e confere os pixels em Software.
+Use `build\profile_tests.exe --gpu-switches` para alternar CPU e GPU e verificar
+a preservação do estado da máquina e a restauração dos perfis. A suíte
 padrão usa o driver de vídeo virtual da SDL.
 
 ## VSync e avanço rápido

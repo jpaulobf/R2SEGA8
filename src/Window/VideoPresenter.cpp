@@ -38,6 +38,7 @@ namespace R2SEGA8::Window
     VideoPresenter::~VideoPresenter() { release(); }
     void VideoPresenter::release()
     {
+        gpu.reset();
         if (videoTexture)
             SDL_DestroyTexture(videoTexture);
         if (shaderTexture)
@@ -47,45 +48,73 @@ namespace R2SEGA8::Window
         initializedShader = DisplayShader::None;
     }
 
-    void VideoPresenter::draw(FrameView frame, SDL_Window *window, SDL_Renderer *renderer, DisplaySize nativeSize,
+    void VideoPresenter::draw(SDL_Window *window, SDL_Renderer *renderer, DisplaySize nativeSize,
                               unsigned visibleWidth, FullscreenMode fullscreen, DisplayShader &shader,
-                              Callbacks &callbacks, bool pointerAvailable)
+                              Callbacks &callbacks, bool pointerAvailable, RendererSelection &backend)
     {
-        if (!frame.rgba || !frame.width || !frame.height)
+        const auto settings = callbacks.executionSettings ? callbacks.executionSettings() : Common::ExecutionSettings{};
+        SDL_Texture *directTexture = nullptr;
+        if (callbacks.raster)
+        {
+            const bool compatible = backend.renderWithGPU && backend.active == RendererSelection::DirectGPU;
+            if (compatible && !gpu)
+            {
+                gpu = std::make_unique<Systems::VDPGPU>();
+                if (!gpu->initialize(renderer))
+                    SDL_Log("VDPGPU: %s. Using CPU.", SDL_GetError());
+            }
+            if (const auto *raster = callbacks.raster(compatible && gpu->ready()))
+                directTexture = gpu->present(*raster, {settings.cropLeftEnabled,
+                                                       settings.scanlinesEnabled ? settings.scanlineLevel : 0u,
+                                                       settings.smoothDithering, settings.enableTransparency});
+            if (compatible && !gpu->ready())
+            {
+                callbacks.raster(false);
+                backend.fallbackToCPU();
+            }
+        }
+        const auto frame = directTexture ? FrameView{nullptr, static_cast<unsigned>(directTexture->w),
+                                                     static_cast<unsigned>(directTexture->h),
+                                                     static_cast<std::size_t>(directTexture->w) * 4}
+                                         : callbacks.frame();
+        if ((!frame.rgba && !directTexture) || !frame.width || !frame.height)
             return;
         const auto limit = static_cast<unsigned>(std::numeric_limits<int>::max());
         if (frame.width > limit / 4 || frame.height > limit || frame.pitch > limit || frame.pitch < frame.width * 4)
             throw std::invalid_argument("Invalid presentation frame dimensions or pitch.");
-        const auto settings = callbacks.executionSettings ? callbacks.executionSettings() : Common::ExecutionSettings{};
         const unsigned crop = settings.cropLeftEnabled && frame.width > 8 && nativeSize.width > 8 ? 8 : 0;
-        const unsigned width = frame.width - crop;
+        const unsigned width = directTexture ? frame.width : frame.width - crop;
         const bool pixelArt = settings.pixelArtEnabled;
         const bool bilinear = settings.bilinearFilterEnabled && !pixelArt;
-        if (!videoTexture || videoWidth != width || videoHeight != frame.height)
-        {
-            if (videoTexture)
-                SDL_DestroyTexture(videoTexture);
-            videoTexture = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_STREAMING,
-                                             static_cast<int>(width), static_cast<int>(frame.height));
-            if (!videoTexture)
-                throw std::runtime_error(SDL_GetError());
-            videoWidth = width;
-            videoHeight = frame.height;
-            if (!SDL_SetTextureScaleMode(videoTexture, pixelArt ? SDL_SCALEMODE_PIXELART : bilinear ? SDL_SCALEMODE_LINEAR
-                                                                                                    : SDL_SCALEMODE_NEAREST))
-                throw std::runtime_error(SDL_GetError());
-        }
-        const auto *pixels = frame.rgba + crop * 4;
+        const auto *pixels = frame.rgba;
         int pitch = static_cast<int>(frame.pitch);
-        if (settings.scanlinesEnabled)
+        if (!directTexture)
         {
-            const auto rowBytes = static_cast<std::size_t>(width) * 4;
-            applyScanlines(frame.rgba, frame.pitch, width, frame.height, crop, settings.scanlineLevel, scanlinePixels);
-            pixels = scanlinePixels.data();
-            pitch = static_cast<int>(rowBytes);
+            if (!videoTexture || videoWidth != width || videoHeight != frame.height)
+            {
+                if (videoTexture)
+                    SDL_DestroyTexture(videoTexture);
+                videoTexture = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_STREAMING,
+                                                 static_cast<int>(width), static_cast<int>(frame.height));
+                if (!videoTexture)
+                    throw std::runtime_error(SDL_GetError());
+                videoWidth = width;
+                videoHeight = frame.height;
+                if (!SDL_SetTextureScaleMode(videoTexture, pixelArt ? SDL_SCALEMODE_PIXELART : bilinear ? SDL_SCALEMODE_LINEAR
+                                                                                                        : SDL_SCALEMODE_NEAREST))
+                    throw std::runtime_error(SDL_GetError());
+            }
+            pixels += crop * 4;
+            if (settings.scanlinesEnabled)
+            {
+                const auto rowBytes = static_cast<std::size_t>(width) * 4;
+                applyScanlines(frame.rgba, frame.pitch, width, frame.height, crop, settings.scanlineLevel, scanlinePixels);
+                pixels = scanlinePixels.data();
+                pitch = static_cast<int>(rowBytes);
+            }
+            if (!SDL_UpdateTexture(videoTexture, nullptr, pixels, pitch))
+                throw std::runtime_error(SDL_GetError());
         }
-        if (!SDL_UpdateTexture(videoTexture, nullptr, pixels, pitch))
-            throw std::runtime_error(SDL_GetError());
         const auto available = ImGui::GetContentRegionAvail();
         const auto framebufferScale = ImGui::GetIO().DisplayFramebufferScale;
         const bool stretched = fullscreen == FullscreenMode::Stretched;
@@ -100,10 +129,11 @@ namespace R2SEGA8::Window
         const ImVec2 size(layout.width / framebufferScale.x, layout.height / framebufferScale.y);
         if (size.x > 0 && size.y > 0)
         {
-            SDL_Texture *displayTexture = videoTexture;
+            SDL_Texture *displayTexture = directTexture ? directTexture : videoTexture;
             bool useShader = shader != DisplayShader::None;
             std::string shaderError;
-            if (useShader && (initializedShader != shader || (shader == DisplayShader::Gauss && shaderSourceWidth != frame.width)))
+            const bool presetChanged = shader == DisplayShader::Gauss && (shaderSourceWidth <= 160) != (frame.width <= 160);
+            if (useShader && (initializedShader != shader || directShader != (directTexture != nullptr) || presetChanged))
             {
                 const char *preset = shader == DisplayShader::Gauss ? (frame.width <= 160 ? "ntsc/ntsc-160px-gauss-scanline.cgp" : "ntsc/ntsc-256px-gauss-scanline.cgp") : shader == DisplayShader::HQ2 ? "hqx/hq2x-visual.cgp"
                                                                                                                                                                        : shader == DisplayShader::CRT   ? "crt/crt-hyllian-3d-nes.cgp"
@@ -113,9 +143,10 @@ namespace R2SEGA8::Window
                 if (!std::filesystem::exists(path))
                     path = std::filesystem::path("shaders") / preset;
                 auto candidate = std::make_unique<NtscShaderPipeline>();
-                if (candidate->initialize(path, shaderError))
+                if (candidate->initialize(path, shaderError, directTexture ? renderer : nullptr))
                 {
                     shaderPipeline = std::move(candidate);
+                    directShader = directTexture != nullptr;
                     initializedShader = shader;
                     shaderSourceWidth = frame.width;
                 }
@@ -127,7 +158,14 @@ namespace R2SEGA8::Window
                 const auto &io = ImGui::GetIO();
                 const int outputWidth = std::max(1, static_cast<int>(std::lround(size.x * io.DisplayFramebufferScale.x)));
                 const int outputHeight = std::max(1, static_cast<int>(std::lround(size.y * io.DisplayFramebufferScale.y)));
-                if (!shaderTexture || shaderWidth != outputWidth || shaderHeight != outputHeight)
+                if (directTexture)
+                {
+                    if (auto *result = shaderPipeline->renderDirect(directTexture, {outputWidth, outputHeight}, shaderError))
+                        displayTexture = result;
+                    else
+                        useShader = false;
+                }
+                else if (!shaderTexture || shaderWidth != outputWidth || shaderHeight != outputHeight)
                 {
                     if (shaderTexture)
                         SDL_DestroyTexture(shaderTexture);
@@ -140,7 +178,7 @@ namespace R2SEGA8::Window
                         useShader = false;
                     }
                 }
-                if (useShader)
+                if (useShader && !directTexture)
                 {
                     // O contrato FrameView é RGBA em bytes; a pipeline recebe ARGB em inteiros.
                     shaderInput.resize(static_cast<std::size_t>(width) * frame.height);
@@ -192,7 +230,7 @@ namespace R2SEGA8::Window
             }
             if (pixelArt && !useShader)
             {
-                PixelArtDraw draw{renderer, videoTexture, {origin.x - offset.x, origin.y - offset.y, size.x, size.y}};
+                PixelArtDraw draw{renderer, displayTexture, {origin.x - offset.x, origin.y - offset.y, size.x, size.y}};
                 ImGui::GetWindowDrawList()->AddCallback(drawPixelArt, &draw, sizeof(draw));
                 ImGui::Dummy(size);
             }
