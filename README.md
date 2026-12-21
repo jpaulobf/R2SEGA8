@@ -88,6 +88,10 @@ again replaces an incompatible or damaged profile. See the
 
 ## In-game saves
 
+Codemasters cartridges can map 8 KiB of work RAM at $A000–$BFFF.
+Save states and rewind preserve this memory. It has no battery and
+does not create a `.sav` file.
+
 Master System and Game Gear games using the Sega mapper can save progress
 directly to cartridge SRAM. R2SEGA8 checks for changes every five seconds
 and writes pending changes on reset, ROM switch, unload and normal exit.
