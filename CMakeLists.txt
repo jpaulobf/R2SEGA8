@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(R2SEGA8 VERSION 0.7.3 LANGUAGES C CXX)
+project(R2SEGA8 VERSION 0.7.5 LANGUAGES C CXX)
 set_source_files_properties(src/Window/Window.cpp PROPERTIES COMPILE_DEFINITIONS "R2_APP_VERSION=\"${PROJECT_VERSION}\"")
 
 if(MSVC)
@@ -23,6 +23,7 @@ add_library(r2sega8_core STATIC
     src/Core/CPU/Z80/Disassembler.cpp
     src/Core/CPU/Z80/Z80.cpp
     src/Core/CPU/Z80/Z80Clock.cpp
+    src/Core/VDP/VideoRaster.cpp
     src/Core/VDP/TMS9918/TMS9918.cpp
     src/Core/VDP/SegaVDP/SegaVDP.cpp
     src/Core/VDP/SegaVDP/Mode4Filters.cpp
@@ -119,7 +120,7 @@ if(R2SEGA8_BUILD_GUI)
     endif()
     add_executable(vdpgpu_check EXCLUDE_FROM_ALL tests/Systems/VDPGPUCheck.cpp)
     target_link_libraries(vdpgpu_check PRIVATE r2sega8_vdpgpu)
-    add_executable(R2SEGA8 src/Emulator.cpp src/Systems/Engine.cpp)
+    add_executable(R2SEGA8 src/Emulator.cpp src/Systems/Engine.cpp src/Systems/FastForwardProcessor.cpp)
     target_link_libraries(r2sega8_window PRIVATE r2sega8_vdpgpu)
     add_custom_command(TARGET R2SEGA8 POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_SOURCE_DIR}/shaders" "$<TARGET_FILE_DIR:R2SEGA8>/shaders")
     if(WIN32)
@@ -166,6 +167,10 @@ if(BUILD_TESTING)
     add_executable(state_archive_tests tests/Core/StateArchiveTests.cpp)
     target_link_libraries(state_archive_tests PRIVATE r2sega8_core)
     add_test(NAME state_archive_tests COMMAND state_archive_tests)
+    add_executable(fast_forward_processor_tests tests/Systems/FastForwardProcessorTests.cpp src/Systems/FastForwardProcessor.cpp)
+    target_compile_features(fast_forward_processor_tests PRIVATE cxx_std_17)
+    target_include_directories(fast_forward_processor_tests PRIVATE src)
+    add_test(NAME fast_forward_processor_tests COMMAND fast_forward_processor_tests)
     add_executable(frame_counter_tests tests/Systems/FrameCounterTests.cpp)
     target_compile_features(frame_counter_tests PRIVATE cxx_std_17)
     target_include_directories(frame_counter_tests PRIVATE src)
@@ -291,6 +296,9 @@ if(BUILD_TESTING)
             target_link_libraries(shader_effects_tests PRIVATE r2sega8_window)
             add_test(NAME hq2_shader COMMAND shader_effects_tests "${CMAKE_SOURCE_DIR}/shaders/hqx/hq2x-visual.cgp")
             add_test(NAME scalefx_shader COMMAND shader_effects_tests "${CMAKE_SOURCE_DIR}/shaders/scalefx/scalefx-visual.cgp")
+            add_custom_command(TARGET profile_tests POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_SOURCE_DIR}/shaders" "$<TARGET_FILE_DIR:profile_tests>/shaders")
+            add_executable(direct_shader_check EXCLUDE_FROM_ALL tests/DirectShaderCheck.cpp)
+            target_link_libraries(direct_shader_check PRIVATE r2sega8_window r2sega8_vdpgpu SDL3::SDL3-static)
             add_executable(ntsc_shader_tests tests/NtscShaderPipelineTests.cpp)
             target_link_libraries(ntsc_shader_tests PRIVATE r2sega8_window)
             add_test(NAME ntsc_256_shader COMMAND ntsc_shader_tests "${CMAKE_SOURCE_DIR}/shaders/ntsc/ntsc-256px-gauss-scanline.cgp")
