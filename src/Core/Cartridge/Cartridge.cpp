@@ -57,9 +57,14 @@ namespace R2SEGA8::Core
             // MAME hash/gamegear.xml, chasehq (USA). O pino de modo SMS não consta no cabeçalho Sega.
             else if (rom_.size() == 0x20000 && crc32(rom_) == 0xc8381defu)
                 profile_ = CartridgeProfile::GameGearSMS;
+            // The Majors - Pro Baseball (USA), Game Gear.
+            else if (rom_.size() == 0x40000 && crc32(rom_) == 0x36ebcd6du)
+                profile_ = CartridgeProfile::Eeprom93C46;
             else
                 profile_ = hasCodemastersHeader(rom_) ? CartridgeProfile::Codemasters : CartridgeProfile::PlainROM;
         }
+        if (hasEeprom())
+            ram_.resize(EepromSize, 0xff);
         if (profile_ == CartridgeProfile::CastleRAM)
         {
             if (rom_.size() != 0x8000)

@@ -11,8 +11,7 @@ namespace R2SEGA8::Core
     {
         std::vector<std::uint8_t> data;
         StateArchive ar(data);
-        // Estados antigos do mesmo cartucho em modo nativo têm outra paleta e outra linha de Start.
-        std::uint32_t magic = 0x31534747, version = smsMode_ ? 3 : 2;
+        std::uint32_t magic = 0x31534747, version = stateVersion();
         std::uint64_t hash = Common::fnv1a64(cartridge_.rom()), size = cartridge_.rom().size();
         bool hasCartRam = !cartridge_.ram().empty();
         auto cpuState = cpu().snapshot();
@@ -20,15 +19,21 @@ namespace R2SEGA8::Core
         vdp_.snapshot(*video, rewind);
         auto audio = psg_.snapshot();
         auto ram = ram_, cartRam = cartridge_.ram();
-        auto banks = mapper_.state().banks;
-        auto mapper = mapper_.state().control;
+        auto mapping = mapper_.state();
         auto buttons = controls_.buttons();
         auto frame = controls_.frame();
         ar(magic, version, hash, size, hasCartRam);
         cpuState.stateArchive(ar);
         video->stateArchiveGameGear(ar);
         audio.stateArchiveGameGear(ar);
-        ar(ram, cartRam, banks, mapper, buttons, frame);
+        ar(ram, cartRam, mapping.banks, mapping.control, buttons, frame);
+        if (cartridge_.hasEeprom())
+            ar(mapping.serial);
+        if (!smsMode_)
+        {
+            auto dataPort = parallelData_, direction = parallelDirection_;
+            ar(dataPort, direction);
+        }
         auto checksum = Common::fnv1a64(data);
         ar(checksum);
         return data;
@@ -49,7 +54,9 @@ namespace R2SEGA8::Core
         std::uint64_t hash = 0, size = 0;
         bool hasCartRam = false;
         ar(magic, version, hash, size, hasCartRam);
-        if (magic != 0x31534747 || version != (smsMode_ ? 3u : 2u) || hash != Common::fnv1a64(cartridge_.rom()) ||
+        // Estados anteriores às portas paralelas usam os valores de inicialização.
+        const bool legacy = !smsMode_ && version == (cartridge_.hasEeprom() ? 4u : 2u);
+        if (magic != 0x31534747 || (!legacy && version != stateVersion()) || hash != Common::fnv1a64(cartridge_.rom()) ||
             size != cartridge_.rom().size())
             throw std::runtime_error("Save state is incompatible with this system or ROM.");
         auto cpuState = cpu().snapshot();
@@ -57,16 +64,20 @@ namespace R2SEGA8::Core
         auto audio = psg_.snapshot();
         auto ram = ram_;
         std::vector<std::uint8_t> cartRam(hasCartRam ? mapper_.cartridgeRamSize() : 0);
-        std::array<std::uint8_t, 3> banks{};
-        std::uint8_t mapper = 0;
+        SegaMapper::State mapping;
         Common::InputState buttons{};
         std::uint64_t frame = 0;
         cpuState.stateArchive(ar);
         video->stateArchiveGameGear(ar);
         audio.stateArchiveGameGear(ar);
-        ar(ram, cartRam, banks, mapper, buttons, frame);
+        ar(ram, cartRam, mapping.banks, mapping.control, buttons, frame);
+        if (cartridge_.hasEeprom())
+            ar(mapping.serial);
+        std::uint8_t dataPort = 0xff, direction = 0xff;
+        if (!smsMode_ && !legacy)
+            ar(dataPort, direction);
         ar.finish();
-        if (!hasCartRam && mapper_.ramEnabled({banks, mapper}))
+        if (!hasCartRam && (cartridge_.hasEeprom() || mapper_.ramEnabled(mapping)))
             throw std::runtime_error("Invalid save state cartridge RAM.");
         // A CPU já valida antes de alterar seus registradores.
         vdp_.validateSnapshot(*video);
@@ -76,7 +87,9 @@ namespace R2SEGA8::Core
         psg_.restore(audio);
         ram_ = std::move(ram);
         cartridge_.ram() = std::move(cartRam);
-        mapper_.setState({banks, mapper});
+        mapper_.setState(mapping);
+        parallelData_ = dataPort;
+        parallelDirection_ = direction;
         controls_.setInput(buttons, frame);
     }
 
@@ -123,6 +136,12 @@ namespace R2SEGA8::Core
         // Perfil internacional NTSC. A leitura de Start é ativa em zero.
         if ((port & 0xff) == 0x00)
             return static_cast<std::uint8_t>(0x5f | ((controls_.buttons()[0] & Common::mask(Common::Button::Start)) ? 0 : 0x80));
+        // Sem cabo EXT, entradas ficam em nível alto e saídas refletem o último valor escrito.
+        // Só os bits 0 a 6 selecionam a direção. O bit 7 da porta $02 controla a NMI.
+        if (!smsMode_ && (port & 0xff) == 0x01)
+            return static_cast<std::uint8_t>(parallelData_ | (parallelDirection_ & 0x7f));
+        if (!smsMode_ && (port & 0xff) == 0x02)
+            return parallelDirection_;
         // Sem cabo, a interface serial fica ociosa, sem dados pendentes nem erro.
         if ((port & 0xff) == 0x05)
             return 0;
@@ -141,6 +160,16 @@ namespace R2SEGA8::Core
 
     void GameGear::output(std::uint16_t port, std::uint8_t value)
     {
+        if (!smsMode_ && (port & 0xff) == 0x01)
+        {
+            parallelData_ = value;
+            return;
+        }
+        if (!smsMode_ && (port & 0xff) == 0x02)
+        {
+            parallelDirection_ = value;
+            return;
+        }
         // A porta estéreo seleciona os canais do PSG enviados a cada lado.
         if ((port & 0xff) == 0x06)
         {

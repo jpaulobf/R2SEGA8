@@ -178,15 +178,17 @@ namespace R2SEGA8::Systems
         if (cartridge.profile() == Core::CartridgeProfile::Codemasters ||
             (type != Common::SystemType::MasterSystem && type != Common::SystemType::GameGear))
             return;
-        const auto source = directory_ / (saveName(cartridge, type) + ".sav");
+        // A EEPROM tem formato próprio. Preserve os .sav de versões que detectavam SRAM.
+        const auto size = cartridge.hasEeprom() ? Core::Cartridge::EepromSize : Core::SegaMapper::SramSize;
+        const auto source = directory_ / (saveName(cartridge, type) + (cartridge.hasEeprom() ? ".eep" : ".sav"));
         if (!std::filesystem::exists(source))
             return;
-        if (!std::filesystem::is_regular_file(source) || std::filesystem::file_size(source) != Core::SegaMapper::SramSize)
-            throw std::runtime_error("Expected a 32 KiB SRAM file: " + source.u8string());
+        if (!std::filesystem::is_regular_file(source) || std::filesystem::file_size(source) != size)
+            throw std::runtime_error("Invalid cartridge save size: " + source.u8string());
         std::ifstream file(source, std::ios::binary);
-        std::vector<std::uint8_t> data(Core::SegaMapper::SramSize);
+        std::vector<std::uint8_t> data(size);
         if (!file.read(reinterpret_cast<char *>(data.data()), data.size()) || file.peek() != std::char_traits<char>::eof())
-            throw std::runtime_error("Unable to read SRAM: " + source.u8string());
+            throw std::runtime_error("Unable to read cartridge save: " + source.u8string());
         cartridge.ram() = std::move(data);
         cartridge.setSramDirty(false);
     }
@@ -196,9 +198,9 @@ namespace R2SEGA8::Systems
         const auto &cart = board.cartridge();
         if (!cart.sramDirty())
             return;
-        if (cart.ram().size() != Core::SegaMapper::SramSize)
-            throw std::runtime_error("Invalid SRAM size.");
-        writeAtomic(directory_ / (saveName(cart, board.type()) + ".sav"), cart.ram());
+        if (cart.ram().size() != (cart.hasEeprom() ? Core::Cartridge::EepromSize : Core::SegaMapper::SramSize))
+            throw std::runtime_error("Invalid cartridge save size.");
+        writeAtomic(directory_ / (saveName(cart, board.type()) + (cart.hasEeprom() ? ".eep" : ".sav")), cart.ram());
         board.markSramSaved();
     }
 

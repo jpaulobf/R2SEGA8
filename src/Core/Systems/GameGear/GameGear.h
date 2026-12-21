@@ -81,6 +81,8 @@ namespace R2SEGA8::Core
 
     private:
         std::vector<std::uint8_t> captureState(bool rewind) const;
+        std::uint32_t stateVersion() const { return smsMode_ ? 3u : (cartridge_.hasEeprom() ? 6u : 5u); }
+        std::uint8_t parallelData_ = 0xff, parallelDirection_ = 0xff;
         SegaMapper mapper_;
         IO::ControllerInput controls_;
         const bool smsMode_;

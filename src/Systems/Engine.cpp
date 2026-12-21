@@ -75,7 +75,8 @@ namespace
             std::puts("Game Gear: SMS compatibility mode, Sega mapper, Start as Pause (NMI).");
         else if (board.type() == Common::SystemType::GameGear)
             std::printf("Game Gear: Z80, %s mapper, initial VDP, controls and stereo audio enabled.\n",
-                        loaded.profile() == Core::CartridgeProfile::Codemasters ? "Codemasters" : "Sega");
+                        loaded.hasEeprom() ? "Sega + 93C46 EEPROM" : loaded.profile() == Core::CartridgeProfile::Codemasters ? "Codemasters"
+                                                                                                                             : "Sega");
         else
             std::puts("ROM loaded; system memory mapping is not implemented yet.");
         std::fflush(stdout);

@@ -16,7 +16,8 @@ namespace R2SEGA8::Core
         PlainROM,
         CastleRAM,
         Codemasters,
-        GameGearSMS
+        GameGearSMS,
+        Eeprom93C46
     };
 
     // Campos do cabeçalho Sega encontrados na imagem, sem certificação de validade.
@@ -38,6 +39,8 @@ namespace R2SEGA8::Core
 
         // Retorna o perfil resolvido; Automatic nunca permanece após o carregamento.
         CartridgeProfile profile() const { return profile_; }
+        bool hasEeprom() const { return profile_ == CartridgeProfile::Eeprom93C46; }
+        static constexpr std::size_t EepromSize = 128;
 
         // Expõe a RAM do cartucho para inspeção, separada da RAM interna da placa.
         const std::vector<std::uint8_t> &ram() const { return ram_; }

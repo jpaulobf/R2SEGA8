@@ -21,15 +21,16 @@ namespace R2SEGA8::Core
         vdp_.snapshot(*video, rewind);
         auto audio = psg_.snapshot();
         auto ram = ram_, cartRam = cartridge_.ram();
-        auto banks = mapper_.state().banks;
-        auto mapper = mapper_.state().control;
+        auto mapping = mapper_.state();
         auto buttons = controls_.buttons();
         auto frame = controls_.frame();
         ar(magic, version, pal, hash, size, hasCartRam);
         cpuState.stateArchive(ar);
         video->stateArchive(ar);
         audio.stateArchive(ar);
-        ar(ram, cartRam, banks, mapper, buttons, frame);
+        ar(ram, cartRam, mapping.banks, mapping.control, buttons, frame);
+        if (cartridge_.hasEeprom())
+            ar(mapping.serial);
         auto ioControl = ioControl_, horizontalLatch = horizontalLatch_;
         ar(ioControl, horizontalLatch);
         auto checksum = Common::fnv1a64(data);
@@ -60,18 +61,19 @@ namespace R2SEGA8::Core
         auto audio = psg_.snapshot();
         auto ram = ram_;
         std::vector<std::uint8_t> cartRam(hasCartRam ? mapper_.cartridgeRamSize() : 0);
-        std::array<std::uint8_t, 3> banks{};
-        std::uint8_t mapper = 0;
+        SegaMapper::State mapping;
         Common::InputState buttons{};
         std::uint64_t frame = 0;
         cpuState.stateArchive(ar);
         video->stateArchive(ar);
         audio.stateArchive(ar);
-        ar(ram, cartRam, banks, mapper, buttons, frame);
+        ar(ram, cartRam, mapping.banks, mapping.control, buttons, frame);
+        if (cartridge_.hasEeprom())
+            ar(mapping.serial);
         std::uint8_t ioControl = 0, horizontalLatch = 0;
         ar(ioControl, horizontalLatch);
         ar.finish();
-        if (!hasCartRam && mapper_.ramEnabled({banks, mapper}))
+        if (!hasCartRam && (cartridge_.hasEeprom() || mapper_.ramEnabled(mapping)))
             throw std::runtime_error("Invalid save state cartridge RAM.");
         // A CPU já valida antes de alterar seus registradores.
         vdp_.validateSnapshot(*video);
@@ -81,7 +83,7 @@ namespace R2SEGA8::Core
         psg_.restore(audio);
         ram_ = std::move(ram);
         cartridge_.ram() = std::move(cartRam);
-        mapper_.setState({banks, mapper});
+        mapper_.setState(mapping);
         controls_.setInput(buttons, frame);
         ioControl_ = ioControl;
         horizontalLatch_ = horizontalLatch;

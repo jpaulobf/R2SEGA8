@@ -4,9 +4,9 @@
 namespace R2SEGA8::Core
 {
     SegaMapper::SegaMapper(const Cartridge &cartridge)
-        : codemasters_(cartridge.profile() == CartridgeProfile::Codemasters)
+        : codemasters_(cartridge.profile() == CartridgeProfile::Codemasters), eeprom_(cartridge.hasEeprom())
     {
-        if ((cartridge.profile() != CartridgeProfile::PlainROM && !codemasters_ &&
+        if ((cartridge.profile() != CartridgeProfile::PlainROM && !codemasters_ && !eeprom_ &&
              cartridge.profile() != CartridgeProfile::GameGearSMS) ||
             cartridge.rom().size() > 0x100000)
             throw std::runtime_error("The Sega mapper profile supports ROMs up to 1 MiB and does not support this cartridge profile.");
@@ -25,7 +25,9 @@ namespace R2SEGA8::Core
             return ram[address & 0x1fff];
         if (codemasters_ && address >= 0xa000 && ramEnabled(state_))
             return cartridge.ram()[address - 0xa000];
-        if (!codemasters_ && address >= 0x8000 && ramEnabled(state_))
+        if (eeprom_ && address == 0x8000 && ramEnabled(state_))
+            return state_.serial.read();
+        if (!codemasters_ && !eeprom_ && address >= 0x8000 && ramEnabled(state_))
             return cartridge.ram()[(state_.control & 0x04 ? 0x4000 : 0) + (address & 0x3fff)];
         const auto slot = address >> 14;
         // Só o mapeador Sega mantém o primeiro KiB fixo no banco zero.
@@ -59,6 +61,14 @@ namespace R2SEGA8::Core
             if (address == 0xfffc)
             {
                 state_.control = value;
+                if (eeprom_)
+                {
+                    if (value & 0x80)
+                        state_.serial = {};
+                    else if (!(value & 8))
+                        state_.serial.write(cartridge, 0);
+                    return;
+                }
                 // A RAM do cartucho é reservada sob demanda ao ser habilitada.
                 if ((value & 0x08) && cartridge.ram().empty())
                     cartridge.ram().resize(SramSize);
@@ -68,6 +78,12 @@ namespace R2SEGA8::Core
         }
         else if (address >= 0x8000 && (state_.control & 0x08))
         {
+            if (eeprom_)
+            {
+                if (address == 0x8000)
+                    state_.serial.write(cartridge, value);
+                return;
+            }
             auto &byte = cartridge.ram()[(state_.control & 0x04 ? 0x4000 : 0) + (address & 0x3fff)];
             if (byte != value)
             {

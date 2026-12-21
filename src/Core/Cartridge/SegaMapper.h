@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Cartridge.h"
+#include "Eeprom93C46.h"
 #include <array>
 #include <cstdint>
 #include <vector>
@@ -14,12 +15,18 @@ namespace R2SEGA8::Core
         static constexpr std::size_t SramSize = 0x8000;
         static constexpr std::size_t CodemastersRamSize = 0x2000;
 
-        std::size_t cartridgeRamSize() const { return codemasters_ ? CodemastersRamSize : SramSize; }
+        std::size_t cartridgeRamSize() const
+        {
+            if (eeprom_)
+                return Cartridge::EepromSize;
+            return codemasters_ ? CodemastersRamSize : SramSize;
+        }
 
         struct State
         {
             std::array<std::uint8_t, 3> banks{{0, 1, 2}};
             std::uint8_t control = 0;
+            Eeprom93C46 serial{};
         };
 
         bool ramEnabled(const State &state) const
@@ -39,7 +46,7 @@ namespace R2SEGA8::Core
         void setState(const State &state) { state_ = state; }
 
     private:
-        const bool codemasters_;
+        const bool codemasters_, eeprom_;
         State state_{};
         std::size_t bankMask_ = 0;
     };
