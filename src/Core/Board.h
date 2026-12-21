@@ -6,6 +6,7 @@
 #include "Core/CPU/Z80/Z80.h"
 #include "Core/Cartridge/Cartridge.h"
 #include "Core/VDP/VideoFrame.h"
+#include "Core/VDP/VideoRaster.h"
 #include <vector>
 #include <stdexcept>
 #include <optional>
@@ -50,6 +51,11 @@ namespace R2SEGA8::Core
 
         // Consulta o último quadro completo; placas sem vídeo implementado retornam uma consulta vazia.
         virtual VideoFrame videoFrame() const { return {}; }
+
+        virtual void deferComposition(bool) {}
+        virtual bool deferred() const { return false; }
+        virtual const VideoRaster *completedRaster() const { return nullptr; }
+        virtual void skipNextRaster() {}
 
         // Transfere PCM mono float a 48 kHz; placas sem áudio limpam o destino.
         // Informa o número de canais das amostras produzidas pela placa.

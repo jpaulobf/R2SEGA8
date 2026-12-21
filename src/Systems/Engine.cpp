@@ -366,16 +366,10 @@ int R2SEGA8::Systems::Engine::run()
         };
         callbacks.raster = [&](bool direct) -> const Core::VideoRaster *
         {
-            if (auto *sms = dynamic_cast<Core::MasterSystem *>(board.get()))
-            {
-                sms->deferComposition(direct);
-                return sms->vdp().completedRaster();
-            }
-            if (!board || board->type() != Common::SystemType::SG1000)
+            if (!board)
                 return nullptr;
-            auto &sg = static_cast<Core::SG1000 &>(*board);
-            sg.deferComposition(direct);
-            return sg.vdp().completedRaster();
+            board->deferComposition(direct);
+            return board->completedRaster();
         };
         callbacks.frame = [&]() -> R2SEGA8::Window::FrameView
         {
@@ -536,10 +530,8 @@ int R2SEGA8::Systems::Engine::run()
             {
                 // A cadência da placa vale com ou sem sincronização da apresentação.
                 const bool fast = loopMode == LoopMode::FastForward;
-                auto *sg = fast && !debugActive && board->type() == Common::SystemType::SG1000
-                               ? static_cast<Core::SG1000 *>(board.get()) : nullptr;
-                auto *sms = fast && !debugActive ? dynamic_cast<Core::MasterSystem *>(board.get()) : nullptr;
-                const bool fastGPU = (sg && sg->vdp().deferred()) || (sms && sms->vdp().deferred());
+                auto *batchBoard = board.get();
+                const bool fastGPU = fast && !debugActive && batchBoard->deferred();
                 const auto refresh = window.refreshPeriod();
                 const bool paceDisplay = fastGPU && refresh.count() > 0;
                 unsigned framesPerBatch = paceDisplay ? 32 : (fast ? 8 : 4);
@@ -561,7 +553,7 @@ int R2SEGA8::Systems::Engine::run()
                         synchronizeLoop();
                         resetRuntime();
                         if (emulationPaused || loopMode != LoopMode::FastForward || !timedBoard() ||
-                            (sg && board.get() != sg) || (sms && board.get() != sms))
+                            board.get() != batchBoard)
                             break;
                         applyInput(input.update(inputEnabled, executionSettings));
                     }
@@ -592,12 +584,7 @@ int R2SEGA8::Systems::Engine::run()
                             {
                                 // O penúltimo quadro é exibido enquanto o último roda no worker.
                                 if (fastGPU && frame + 2 < framesPerBatch && !executionSettings.rewindEnabled)
-                                {
-                                    if (sms)
-                                        sms->skipNextRaster();
-                                    else
-                                        sg->skipNextRaster();
-                                }
+                                    board->skipNextRaster();
                                 board->runCycles(board->cyclesPerFrame());
                                 debugSkipBreakpoint = false;
                             }

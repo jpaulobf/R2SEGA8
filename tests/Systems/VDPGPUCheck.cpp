@@ -2,6 +2,7 @@
 #include "Core/Systems/SG1000/SG1000.h"
 #include <SDL3/SDL.h>
 #include "Core/Systems/MasterSystem/MasterSystem.h"
+#include "Core/Systems/GameGear/GameGear.h"
 #include <chrono>
 #include <filesystem>
 #include <cstdio>
@@ -76,6 +77,96 @@ namespace
         return gpu.frames() == 16 && !gpu.mismatches();
     }
 
+    bool mode4Scenes(Systems::VDPGPU &gpu)
+    {
+        using VDP = Core::SegaVDP;
+        auto initial = std::make_unique<VDP::Snapshot>();
+        auto cpu = std::make_unique<VDP>();
+        auto direct = std::make_unique<VDP>();
+        direct->deferComposition(true);
+        auto &chip = initial->chip;
+        for (unsigned i = 0; i < chip.vram.size(); ++i)
+            chip.vram[i] = static_cast<std::uint8_t>(i * 73 + i / 23);
+        for (unsigned i = 0; i < chip.cram.size(); ++i)
+            chip.cram[i] = (i * 13) & 63;
+        // Sprites sobrepostos atravessam a borda esquerda e a fronteira de 32 pixels.
+        for (unsigned i = 0; i < 64; ++i)
+        {
+            chip.vram[0x3f00 + i] = 15;
+            chip.vram[0x3f80 + 2 * i] = static_cast<std::uint8_t>(i * 5);
+        }
+        for (unsigned fine = 0; fine < 8; ++fine)
+        {
+            chip.registers = {0xac, 0x43, 15, 255, 7, 0x7f, 7, 1, std::uint8_t(fine), 19};
+            for (auto *vdp : {cpu.get(), direct.get()})
+            {
+                vdp->restore(*initial);
+                constexpr unsigned mid = (VDP::DotsPerLine * 19 + 103) * 2;
+                vdp->runMasterTicks(mid);
+                vdp->writeControl(17);
+                vdp->writeControl(0xc0);
+                vdp->writeData(63);
+                vdp->runMasterTicks(VDP::MasterTicksPerFrame - mid);
+            }
+            const auto *raster = direct->completedRaster();
+            if (!raster || !(raster->words[0] & (1u << 30)) ||
+                direct->state().status != cpu->state().status ||
+                std::memcmp(direct->frame().rgba, cpu->frame().rgba, VDP::FrameBytes) ||
+                !gpu.verify(*raster, cpu->frame().rgba) || gpu.mismatches())
+                return false;
+        }
+        std::puts("Mode 4: 8 GPU frames, 0 mismatches");
+        return true;
+    }
+
+    bool gameGearScenes(Systems::VDPGPU &gpu)
+    {
+        using VDP = Core::SegaVDP;
+        auto initial = std::make_unique<VDP::Snapshot>();
+        auto cpu = std::make_unique<VDP>(VDP::Model::GameGear);
+        auto direct = std::make_unique<VDP>(VDP::Model::GameGear);
+        direct->deferComposition(true);
+        for (unsigned i = 0; i < initial->chip.vram.size(); ++i)
+            initial->chip.vram[i] = static_cast<std::uint8_t>(i * 11 + i / 37);
+        for (unsigned i = 0; i < 32; ++i)
+        {
+            initial->gameGearCram[2 * i] = static_cast<std::uint8_t>(i * 29);
+            initial->gameGearCram[2 * i + 1] = (i * 7) & 15;
+        }
+        for (std::uint8_t mode : {0x40, 0x50})
+        {
+            initial->chip.registers = {0x86, mode, 14, 255, 7, 126, 0, 0, 5, 23};
+            for (auto *vdp : {cpu.get(), direct.get()})
+            {
+                vdp->restore(*initial);
+                constexpr unsigned mid = (VDP::DotsPerLine * 80 + 92) * 2;
+                vdp->runMasterTicks(mid);
+                vdp->writeControl(0);
+                vdp->writeControl(0xc0);
+                vdp->writeData(0xb7);
+                vdp->runMasterTicks(10);
+                vdp->writeData(0x0d);
+                vdp->runMasterTicks(VDP::MasterTicksPerFrame - mid - 10);
+            }
+            const auto *raster = direct->completedRaster();
+            if (!raster || !raster->lcd() || !gpu.verify(*raster, cpu->frame().rgba) || gpu.mismatches())
+                return false;
+            auto expected = std::make_unique<VDP::Snapshot>();
+            auto actual = std::make_unique<VDP::Snapshot>();
+            for (unsigned ticks : {0u, 89123u})
+            {
+                cpu->runMasterTicks(ticks);
+                direct->runMasterTicks(ticks);
+                cpu->snapshot(*expected);
+                direct->snapshot(*actual);
+                if (expected->images != actual->images || expected->chip.status != actual->chip.status)
+                    return false;
+            }
+        }
+        std::puts("Game Gear: 192/224 lines, GPU and snapshots match");
+        return true;
+    }
+
     template <class Board>
     int checkRom(Systems::VDPGPU &gpu, const char *path, std::vector<std::uint8_t> rom)
     {
@@ -112,7 +203,10 @@ namespace
             reference->runCycles(reference->cyclesPerFrame());
             const auto *raster = board->vdp().completedRaster();
             if (!raster || !gpu.verify(*raster, reference->videoFrame().rgba))
+            {
+                std::fprintf(stderr, "Frame %d: %s\n", frame, raster ? SDL_GetError() : "missing raster");
                 return 1;
+            }
         }
         std::printf("%s: %llu GPU frames, %llu total mismatches\n", path,
                     (unsigned long long)(gpu.frames() - before), (unsigned long long)gpu.mismatches());
@@ -127,8 +221,13 @@ namespace
         board->loadState(partial);
         const auto equal = [&]()
         {
-            return std::memcmp(board->videoFrame().rgba, reference->videoFrame().rgba,
-                               Core::VideoRaster::FrameBytes) == 0;
+            const auto actual = board->videoFrame(), expected = reference->videoFrame();
+            if (actual.width != expected.width || actual.height != expected.height)
+                return false;
+            for (unsigned y = 0; y < actual.height; ++y)
+                if (std::memcmp(actual.rgba + y * actual.pitch, expected.rgba + y * expected.pitch, actual.width * 4))
+                    return false;
+            return true;
         };
         if (!equal())
             return 1;
@@ -180,7 +279,7 @@ int main(int argc, char **argv)
         std::fprintf(stderr, "%s\n", SDL_GetError());
         return 1;
     }
-    if (!scenes(*gpu))
+    if (!scenes(*gpu) || !mode4Scenes(*gpu) || !gameGearScenes(*gpu))
         return 1;
     for (int i = 1; i < argc; ++i)
     {
@@ -189,7 +288,9 @@ int main(int argc, char **argv)
             return 1;
         std::vector<std::uint8_t> rom((std::istreambuf_iterator<char>(input)), {});
         const auto extension = std::filesystem::path(argv[i]).extension();
-        const int result = extension == ".sms" || extension == ".SMS"
+        const int result = extension == ".gg" || extension == ".GG"
+                               ? checkRom<Core::GameGear>(*gpu, argv[i], std::move(rom))
+                           : extension == ".sms" || extension == ".SMS"
                                ? checkRom<Core::MasterSystem>(*gpu, argv[i], std::move(rom))
                                : checkRom<Core::SG1000>(*gpu, argv[i], std::move(rom));
         if (result)

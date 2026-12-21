@@ -58,7 +58,9 @@ namespace
         {
             auto gg = std::make_unique<SegaVDP>(model);
             gg->deferComposition(true);
-            check(!gg->deferred(), "Game Gear must keep its CPU renderer");
+            gg->runMasterTicks(SegaVDP::MasterTicksPerFrame);
+            const auto *raster = gg->completedRaster();
+            check(raster && raster->lcd() == (model == SegaVDP::Model::GameGear), "Game Gear display mode");
         }
         for (bool pal : {false, true})
         {
@@ -88,9 +90,10 @@ namespace
         }
     }
 
-    void gameGear224Lines()
+    void gameGear224Lines(bool deferred)
     {
         auto gg = std::make_unique<SegaVDP>(SegaVDP::Model::GameGear);
+        gg->deferComposition(deferred);
         reg(*gg, 0, 0x26);
         reg(*gg, 1, 0x30);
         reg(*gg, 2, 0x0e);
@@ -310,13 +313,14 @@ namespace
         pixel(vdp, 0, 0, 0, 255, 0);
     }
 
-    void scrolling()
+    void scrolling(bool deferred)
     {
         auto instance = std::make_unique<SegaVDP>();
         auto &vdp = *instance;
         normalTables(vdp);
         reg(vdp, 0, 4);
         reg(vdp, 1, 0x40);
+        vdp.deferComposition(deferred);
         // Quatro padrões sólidos distinguem as paridades da linha e da coluna do mapa.
         for (unsigned tile = 1; tile <= 4; ++tile)
         {
@@ -367,10 +371,11 @@ namespace
         pixel(vdp, 0, 0, 255, 255, 255);
     }
 
-    void fineScrollEdge()
+    void fineScrollEdge(bool deferred)
     {
         auto instance = std::make_unique<SegaVDP>();
         auto &vdp = *instance;
+        vdp.deferComposition(deferred);
         normalTables(vdp);
         reg(vdp, 6, 3);
         reg(vdp, 0, 4);
@@ -419,10 +424,11 @@ namespace
         pixel(vdp, 8, 0, 255, 0, 0);
     }
 
-    void sprites()
+    void sprites(bool deferred)
     {
         auto instance = std::make_unique<SegaVDP>();
         auto &vdp = *instance;
+        vdp.deferComposition(deferred);
         normalTables(vdp);
         reg(vdp, 0, 4);
         reg(vdp, 1, 0x40);
@@ -498,11 +504,12 @@ namespace
         pixel(vdp, 16, 8, 0, 255, 0);
     }
 
-    void spriteStatusEdges()
+    void spriteStatusEdges(bool deferred)
     {
         constexpr unsigned lineTicks = SegaVDP::DotsPerLine * 2;
-        const auto setup = [](SegaVDP &vdp, unsigned y, unsigned x, unsigned count)
+        const auto setup = [deferred](SegaVDP &vdp, unsigned y, unsigned x, unsigned count)
         {
+            vdp.deferComposition(deferred);
             normalTables(vdp);
             reg(vdp, 0, 4);
             command(vdp, 0x2000, 1);
@@ -744,12 +751,13 @@ namespace
         }
     }
 
-    void midLinePaletteAndMasks()
+    void midLinePaletteAndMasks(bool deferred)
     {
         auto saved = std::make_unique<SegaVDP::Snapshot>();
         {
             auto sms = std::make_unique<SegaVDP>();
             auto &vdp = *sms;
+            vdp.deferComposition(deferred);
             normalTables(vdp);
             reg(vdp, 0, 4);
             reg(vdp, 1, 0x40);
@@ -1314,7 +1322,8 @@ int main()
 {
     try
     {
-        gameGear224Lines();
+        gameGear224Lines(false);
+        gameGear224Lines(true);
         checkMasterClock(false, false);
         checkMasterClock(true, false);
         checkMasterClock(false, true);
@@ -1380,17 +1389,22 @@ int main()
         graphicsISprites();
         graphicsIIBackground();
         rasterAndBackground();
-        scrolling();
-        fineScrollEdge();
-        sprites();
-        spriteStatusEdges();
+        scrolling(false);
+        scrolling(true);
+        fineScrollEdge(false);
+        fineScrollEdge(true);
+        sprites(false);
+        sprites(true);
+        spriteStatusEdges(false);
+        spriteStatusEdges(true);
         sms1DisplayResume();
         lightPhaserSnapshot();
         midTileWrites();
         thinSkyDithering();
         mode4Filters();
         mode4Slots();
-        midLinePaletteAndMasks();
+        midLinePaletteAndMasks(false);
+        midLinePaletteAndMasks(true);
         sms1TableMasks();
         spriteSelectionPipeline();
         spriteOverflowTiming();

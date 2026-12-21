@@ -171,10 +171,20 @@ namespace R2SEGA8::Core
         void setVideoFilters(bool dithering, bool transparency);
 
         // Ativa ou desativa a apresentação do fundo.
-        void setRenderTiles(bool enabled) { renderTiles_ = enabled; }
+        void setRenderTiles(bool enabled)
+        {
+            if (enabled != renderTiles_)
+                expandLine();
+            renderTiles_ = enabled;
+        }
 
         // Ativa ou desativa a apresentação dos sprites.
-        void setRenderSprites(bool enabled) { renderSprites_ = enabled; }
+        void setRenderSprites(bool enabled)
+        {
+            if (enabled != renderSprites_)
+                expandLine();
+            renderSprites_ = enabled;
+        }
 
         // Configura a seleção de sprites além do limite físico por linha.
         void setSpriteUnlimited(bool enabled) { spriteUnlimited_ = enabled; }
@@ -185,8 +195,13 @@ namespace R2SEGA8::Core
         void setLightPhaserPosition(int x, int y)
         {
             // Mover a mira impede novas detecções sem encurtar um pulso já emitido.
+            if (x >= 0 && y >= 0)
+                expandLine();
+            const bool resume = skipRaster_ && (phaserX_ < 0 || phaserY_ < 0) && x >= 0 && y >= 0;
             phaserX_ = x;
             phaserY_ = y;
+            if (resume)
+                prepareSpritePixels();
         }
         bool lightPhaserLight() const { return phaserPulse_ != 0; }
         bool takeLightPhaserLatch(std::uint8_t &value)
@@ -257,7 +272,17 @@ namespace R2SEGA8::Core
         std::unique_ptr<std::array<VideoRaster, 2>> deferred_;
         std::array<bool, 2> recorded_{};
         bool recording_ = false, skipRaster_ = false;
-        std::array<std::uint8_t, 48> smsColors_{};
+        std::array<std::uint16_t, 48> rasterColors_{};
+        unsigned rasterY() const { return state_.line - (activeLines_ - Height) / 2; }
+        unsigned rasterFlags() const { return VideoRaster::Sega | (model_ == Model::GameGear ? VideoRaster::LCD : 0); }
+        // Uma linha temporária preserva o restante da imagem anterior em snapshots parciais.
+        std::array<std::uint32_t, Width> rasterLine_{};
+        bool compact_ = false;
+        void beginLine();
+        void expandLine();
+        void recordTile(unsigned x);
+        void prepareCollisionMasks();
+        template <bool Deferred> void runDots(unsigned dots);
         void materialize(unsigned index, Image &image) const;
 
         // Captura cores no instante do dot, antes que uma escrita na CRAM as altere.
@@ -287,7 +312,7 @@ namespace R2SEGA8::Core
         bool legacyGraphics() const;
         unsigned legacyBackgroundColor(unsigned x, unsigned y) const;
         // Compõe o pixel atual de fundo, sprites e paleta.
-        void drawPixel();
+        template <bool Deferred> void drawPixel();
         // Atualiza a colisão com o atraso de processamento em relação ao pixel desenhado.
         void detectSpriteCollision(unsigned x);
         // Seleciona os sprites da linha e registra o excesso.

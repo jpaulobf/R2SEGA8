@@ -9,17 +9,62 @@ static const uint palette[16] = {
     0xff3bb021, 0xffba5bc9, 0xffcccccc, 0xffffffff
 };
 
+// Mode 4: a mesma organização de SegaVDP::beginLine e recordTile.
+uint mode4(uint x, uint base, uint header)
+{
+    bool masked = (header & 8) && x < 8;
+    uint fine = header & 7;
+    uint entry = 0;
+    bool priority = false;
+    if (x >= fine)
+    {
+        uint offset = x - fine;
+        uint slot = x >= 192 && offset < 192 ? 32 : offset / 8;
+        uint2 tile = raster.Load2(4 * (base + 17 + 2 * slot));
+        uint col = (offset & 7) ^ ((tile.y & 512) ? 0 : 7);
+        uint ink = (tile.x >> (col * 4)) & 15;
+        entry = ((tile.y >> 7) & 16) | ink;
+        priority = ink && (tile.y & 4096);
+    }
+    if (!priority && !masked)
+    {
+        [loop]
+        for (uint i = 0; i < ((header >> 16) & 127); ++i)
+        {
+            uint2 s = raster.Load2(4 * (base + 83 + 2 * i));
+            uint bit = (x + 32 - (s.x & 511)) >> (s.x >> 9);
+            if (bit >= 8)
+                continue;
+            uint planes = s.y >> (7 - bit);
+            uint ink = (planes & 1) | ((planes >> 7) & 2) |
+                       ((planes >> 14) & 4) | ((planes >> 21) & 8);
+            if (ink)
+            {
+                entry = 16 + ink;
+                break;
+            }
+        }
+    }
+    uint rgb = raster.Load(4 * (base + 1 + entry / 2)) >> ((entry & 1) * 16);
+    return (masked ? header >> 4 : rgb) & 4095;
+}
+
 [numthreads(16, 16, 1)]
 void main(uint3 id : SV_DispatchThreadID)
 {
-    uint index = id.y * 256 + id.x;
-    uint cell = raster.Load(4 * (index));
-    // SMS: duas cores de 6 bits capturadas antes da próxima escrita na CRAM.
-    if (cell & 0x80000000u)
+    uint baseRow = id.y * 256;
+    uint header = raster.Load(4 * baseRow);
+    // O upload já começa na linha 24 para o LCD. O scroll continua em coordenadas do VDP.
+    uint x = id.x + ((header & 0x20000000u) ? 48 : 0);
+    uint cell = raster.Load(4 * (baseRow + x));
+    if (header & 0x80000000u)
     {
-        bool sprite = (cell & 0x3000u) == 0x1000u; // Presente e sem prioridade do fundo.
-        uint rgb = sprite ? cell >> 6 : cell;
-        image[id.xy] = float4(rgb & 3, (rgb >> 2) & 3, (rgb >> 4) & 3, 3) / 3.0;
+        uint rgb;
+        if (header & 0x40000000u)
+            rgb = mode4(x, baseRow, header);
+        else
+            rgb = (cell & 0x3000000u) == 0x1000000u ? cell >> 12 : cell;
+        image[id.xy] = float4(rgb & 15, (rgb >> 4) & 15, (rgb >> 8) & 15, 15) / 15.0;
         return;
     }
     uint color = (cell >> 20) & 15;

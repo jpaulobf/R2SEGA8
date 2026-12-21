@@ -69,8 +69,9 @@ namespace R2SEGA8::Window
             if (const auto *raster = callbacks.raster(compatible && gpu->ready()))
                 directTexture = gpu->present(*raster);
         }
-        using VDP = Core::VideoRaster;
-        const auto frame = directTexture ? FrameView{nullptr, VDP::Width, VDP::Height, VDP::Width * 4}
+        const auto frame = directTexture ? FrameView{nullptr, static_cast<unsigned>(directTexture->w),
+                                                     static_cast<unsigned>(directTexture->h),
+                                                     static_cast<std::size_t>(directTexture->w) * 4}
                                          : callbacks.frame();
         if ((!frame.rgba && !directTexture) || !frame.width || !frame.height)
             return;

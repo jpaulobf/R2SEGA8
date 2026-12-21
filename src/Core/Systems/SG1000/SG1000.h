@@ -57,11 +57,13 @@ namespace R2SEGA8::Core
 
         // Retorna o último quadro completo, sem expor o VDP à camada de apresentação.
         Core::VideoFrame videoFrame() const override { return vdp_.frame(); }
+        void deferComposition(bool enabled) override { vdp_.deferComposition(enabled); }
+        bool deferred() const override { return vdp_.deferred(); }
+        const VideoRaster *completedRaster() const override { return vdp_.completedRaster(); }
+        void skipNextRaster() override { vdp_.skipNextRaster(); }
 
         // Consulta o VDP para depuração e validação, sem alterar latches ou sinais.
         const Core::TMS9918 &vdp() const { return vdp_; }
-        void skipNextRaster() { vdp_.skipNextRaster(); }
-        void deferComposition(bool enabled) { vdp_.deferComposition(enabled); }
 
         // Consulta o PSG para diagnóstico sem consumir amostras nem alterar seus contadores.
         const Core::SN76489 &psg() const { return psg_; }

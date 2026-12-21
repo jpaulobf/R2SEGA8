@@ -355,7 +355,9 @@ namespace R2SEGA8::Window
                         }
 #ifdef _WIN32
                         // O protótipo compartilha o dispositivo do renderizador GPU da SDL.
-                        const bool supportsGPU = type == Common::SystemType::SG1000 || type == Common::SystemType::MasterSystem;
+                        const bool supportsGPU = type == Common::SystemType::SG1000 ||
+                                                 type == Common::SystemType::MasterSystem ||
+                                                 type == Common::SystemType::GameGear;
                         if (callbacks.raster && supportsGPU)
                         {
                             if (backend.active != DirectGPU)

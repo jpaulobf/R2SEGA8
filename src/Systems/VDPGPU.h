@@ -29,8 +29,16 @@ namespace R2SEGA8::Systems
         SDL_GPUDevice *device_ = nullptr;
         SDL_GPUComputePipeline *pipeline_ = nullptr;
         SDL_GPUBuffer *input_ = nullptr;
-        SDL_GPUTexture *output_ = nullptr;
-        SDL_Texture *view_ = nullptr;
+        struct Target
+        {
+            unsigned width, height;
+            SDL_GPUTexture *output = nullptr;
+            SDL_Texture *view = nullptr;
+        };
+        bool createTarget(Target &target);
+        Target full_{Core::VideoRaster::Width, Core::VideoRaster::Height};
+        Target lcd_{Core::VideoRaster::LcdWidth, Core::VideoRaster::LcdHeight};
+        SDL_Renderer *renderer_ = nullptr;
         bool ownsDevice_ = false;
         SDL_GPUTransferBuffer *upload_ = nullptr, *download_ = nullptr;
         bool attempted_ = false, ready_ = false;

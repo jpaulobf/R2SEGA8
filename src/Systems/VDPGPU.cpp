@@ -15,11 +15,14 @@ namespace R2SEGA8::Systems
     {
         if (!device_)
             return;
-        if (view_) SDL_DestroyTexture(view_);
+        for (auto *target : {&full_, &lcd_})
+        {
+            if (target->view) SDL_DestroyTexture(target->view);
+            if (target->output) SDL_ReleaseGPUTexture(device_, target->output);
+        }
         if (upload_) SDL_ReleaseGPUTransferBuffer(device_, upload_);
         if (download_) SDL_ReleaseGPUTransferBuffer(device_, download_);
         if (input_) SDL_ReleaseGPUBuffer(device_, input_);
-        if (output_) SDL_ReleaseGPUTexture(device_, output_);
         if (pipeline_) SDL_ReleaseGPUComputePipeline(device_, pipeline_);
         if (ownsDevice_) SDL_DestroyGPUDevice(device_);
     }
@@ -64,53 +67,59 @@ namespace R2SEGA8::Systems
         if (!pipeline_)
             return false;
         const SDL_GPUBufferCreateInfo in{SDL_GPU_BUFFERUSAGE_COMPUTE_STORAGE_READ, sizeof(VDP::words), 0};
-        SDL_GPUTextureCreateInfo out{};
-        out.type = SDL_GPU_TEXTURETYPE_2D;
-        out.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
-        out.usage = SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_WRITE | SDL_GPU_TEXTUREUSAGE_SAMPLER;
-        out.width = VDP::Width;
-        out.height = VDP::Height;
-        out.layer_count_or_depth = out.num_levels = 1;
         const SDL_GPUTransferBufferCreateInfo up{SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, in.size, 0};
         const SDL_GPUTransferBufferCreateInfo down{SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD, VDP::FrameBytes, 0};
         input_ = SDL_CreateGPUBuffer(device_, &in);
-        output_ = SDL_CreateGPUTexture(device_, &out);
         upload_ = SDL_CreateGPUTransferBuffer(device_, &up);
-        if (!input_ || !output_ || !upload_)
-            return false;
-        if (renderer)
-        {
-            const auto props = SDL_CreateProperties();
-            if (!props)
-                return false;
-            if (SDL_SetNumberProperty(props, SDL_PROP_TEXTURE_CREATE_FORMAT_NUMBER, SDL_PIXELFORMAT_RGBA32) &&
-                SDL_SetNumberProperty(props, SDL_PROP_TEXTURE_CREATE_WIDTH_NUMBER, VDP::Width) &&
-                SDL_SetNumberProperty(props, SDL_PROP_TEXTURE_CREATE_HEIGHT_NUMBER, VDP::Height) &&
-                SDL_SetPointerProperty(props, SDL_PROP_TEXTURE_CREATE_GPU_TEXTURE_POINTER, output_))
-                view_ = SDL_CreateTextureWithProperties(renderer, props);
-            SDL_DestroyProperties(props);
-            ready_ = view_ != nullptr;
-        }
-        else
-        {
+        renderer_ = renderer;
+        if (!renderer)
             download_ = SDL_CreateGPUTransferBuffer(device_, &down);
-            ready_ = download_ != nullptr;
-        }
-        if (ready_)
-            std::printf("VDPGPU: SG-1000 / Master System on %s, 256x192, %s\n", SDL_GetGPUDeviceDriver(device_),
-                        renderer ? "direct texture" : "CPU comparison enabled");
+        ready_ = input_ && upload_ && (renderer || download_);
         return ready_;
 #else
         return SDL_SetError("VDPGPU prototype requires DXBC and D3D12");
 #endif
     }
 
+    bool VDPGPU::createTarget(Target &target)
+    {
+        SDL_GPUTextureCreateInfo out{};
+        out.type = SDL_GPU_TEXTURETYPE_2D;
+        out.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+        out.usage = SDL_GPU_TEXTUREUSAGE_COMPUTE_STORAGE_WRITE | SDL_GPU_TEXTUREUSAGE_SAMPLER;
+        out.width = target.width;
+        out.height = target.height;
+        out.layer_count_or_depth = out.num_levels = 1;
+        target.output = SDL_CreateGPUTexture(device_, &out);
+        if (!target.output)
+            return false;
+        std::printf("VDPGPU: %s, %ux%u, %s\n", SDL_GetGPUDeviceDriver(device_), target.width, target.height,
+                    renderer_ ? "direct texture" : "CPU comparison enabled");
+        if (renderer_)
+        {
+            const auto props = SDL_CreateProperties();
+            if (!props)
+                return false;
+            if (SDL_SetNumberProperty(props, SDL_PROP_TEXTURE_CREATE_FORMAT_NUMBER, SDL_PIXELFORMAT_RGBA32) &&
+                SDL_SetNumberProperty(props, SDL_PROP_TEXTURE_CREATE_WIDTH_NUMBER, target.width) &&
+                SDL_SetNumberProperty(props, SDL_PROP_TEXTURE_CREATE_HEIGHT_NUMBER, target.height) &&
+                SDL_SetPointerProperty(props, SDL_PROP_TEXTURE_CREATE_GPU_TEXTURE_POINTER, target.output))
+                target.view = SDL_CreateTextureWithProperties(renderer_, props);
+            SDL_DestroyProperties(props);
+            return target.view != nullptr;
+        }
+        return true;
+    }
+
     bool VDPGPU::dispatch(const Core::VideoRaster &raster, const std::uint8_t *rgba)
     {
+        auto &target = raster.lcd() ? lcd_ : full_;
+        if (!target.output && !createTarget(target))
+            return false;
         auto *mapped = SDL_MapGPUTransferBuffer(device_, upload_, true);
         if (!mapped)
             return false;
-        std::memcpy(mapped, raster.words.data(), raster.bytes());
+        std::memcpy(mapped, raster.data(), raster.bytes());
         SDL_UnmapGPUTransferBuffer(device_, upload_);
         auto *cmd = SDL_AcquireGPUCommandBuffer(device_);
         if (!cmd)
@@ -122,11 +131,11 @@ namespace R2SEGA8::Systems
         SDL_EndGPUCopyPass(copy);
 
         SDL_GPUStorageTextureReadWriteBinding binding{};
-        binding.texture = output_;
+        binding.texture = target.output;
         auto *pass = SDL_BeginGPUComputePass(cmd, &binding, 1, nullptr, 0);
         SDL_BindGPUComputePipeline(pass, pipeline_);
         SDL_BindGPUComputeStorageBuffers(pass, 0, &input_, 1);
-        SDL_DispatchGPUCompute(pass, VDP::Width / 16, VDP::Height / 16, 1);
+        SDL_DispatchGPUCompute(pass, target.width / 16, target.height / 16, 1);
         SDL_EndGPUComputePass(pass);
         // A janela amostra a própria textura na fila do mesmo dispositivo SDL.
         if (!rgba)
@@ -137,8 +146,8 @@ namespace R2SEGA8::Systems
             return true;
         }
         // Somente o verificador precisa ler os pixels de volta.
-        const SDL_GPUTextureRegion out{output_, 0, 0, 0, 0, 0, VDP::Width, VDP::Height, 1};
-        const SDL_GPUTextureTransferInfo dst{download_, 0, VDP::Width, VDP::Height};
+        const SDL_GPUTextureRegion out{target.output, 0, 0, 0, 0, 0, target.width, target.height, 1};
+        const SDL_GPUTextureTransferInfo dst{download_, 0, VDP::Width, target.height};
         copy = SDL_BeginGPUCopyPass(cmd);
         SDL_DownloadFromGPUTexture(copy, &out, &dst);
         SDL_EndGPUCopyPass(copy);
@@ -153,17 +162,22 @@ namespace R2SEGA8::Systems
         if (!result)
             return false;
         ++frames_;
-        if (std::memcmp(result, rgba, VDP::FrameBytes) != 0)
+        // O quadro de referência e o download têm passo de 256 pixels, inclusive no LCD.
+        for (unsigned y = 0; y < target.height; ++y)
         {
+            const unsigned start = y * VDP::Width * 4;
+            if (!std::memcmp(result + start, rgba + start, target.width * 4))
+                continue;
             if (++mismatches_ == 1)
             {
-                unsigned i = 0;
+                unsigned i = start;
                 while (result[i] == rgba[i])
                     ++i;
                 std::fprintf(stderr, "VDPGPU: frame %llu, x=%u y=%u channel=%u GPU=%u CPU=%u\n",
                              static_cast<unsigned long long>(frames_), i / 4 % VDP::Width, i / 4 / VDP::Width,
                              i % 4, result[i], rgba[i]);
             }
+            break;
         }
         SDL_UnmapGPUTransferBuffer(device_, download_);
         return true;
@@ -171,10 +185,10 @@ namespace R2SEGA8::Systems
 
     SDL_Texture *VDPGPU::present(const Core::VideoRaster &raster)
     {
-        if (!ready_ || !view_)
+        if (!ready_ || !renderer_)
             return nullptr;
         if (submit(raster))
-            return view_;
+            return raster.lcd() ? lcd_.view : full_.view;
         ready_ = false;
         std::fprintf(stderr, "VDPGPU: %s. Using CPU.\n", SDL_GetError());
         return nullptr;

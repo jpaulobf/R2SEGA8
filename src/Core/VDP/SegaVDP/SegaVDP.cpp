@@ -11,6 +11,54 @@ namespace R2SEGA8::Core
             0x00, 0x00, 0x08, 0x0c, 0x10, 0x30, 0x01, 0x3c,
             0x02, 0x03, 0x05, 0x0f, 0x04, 0x33, 0x15, 0x3f};
         constexpr unsigned legacySpriteLimit = 4;
+        constexpr unsigned smsCollisionDelay = 10;
+        // Formato compartilhado com o shader: cabeçalho, CRAM, 32 tiles + divisão em x=192,
+        // depois até 64 sprites com posição, escala e os quatro planos originais.
+        constexpr unsigned compactFlag = 1u << 30;
+        constexpr unsigned tilesOffset = 17, spritesOffset = tilesOffset + 33 * 2;
+        static_assert(spritesOffset + 64 * 2 <= SegaVDP::Width);
+
+        unsigned lineColor(const std::uint32_t *line, unsigned x)
+        {
+            const unsigned header = line[0];
+            if (!(header & compactFlag))
+            {
+                const unsigned cell = line[x];
+                return ((cell & 0x3000000u) == 0x1000000u ? cell >> 12 : cell) & 4095;
+            }
+            if ((header & 8) && x < 8)
+                return (header >> 4) & 4095;
+            const unsigned fine = header & 7;
+            unsigned index = 0;
+            bool priority = false;
+            if (x >= fine)
+            {
+                const unsigned offset = x - fine;
+                const unsigned tile = x >= 192 && offset < 192 ? 32 : offset / 8;
+                const auto *pair = line + tilesOffset + tile * 2;
+                const unsigned column = (offset & 7) ^ ((pair[1] & 512) ? 0 : 7);
+                const unsigned ink = (pair[0] >> (column * 4)) & 15;
+                index = ((pair[1] >> 7) & 16) | ink;
+                priority = ink && (pair[1] & 4096);
+            }
+            if (!priority)
+                for (unsigned i = 0; i < ((header >> 16) & 127); ++i)
+                {
+                    const auto *pair = line + spritesOffset + i * 2;
+                    const unsigned bit = (x + 32 - (pair[0] & 511)) >> (pair[0] >> 9);
+                    if (bit >= 8)
+                        continue;
+                    const auto planes = pair[1] >> (7 - bit);
+                    const auto ink = (planes & 1) | ((planes >> 7) & 2) |
+                                     ((planes >> 14) & 4) | ((planes >> 21) & 8);
+                    if (ink)
+                    {
+                        index = 16 + ink;
+                        break;
+                    }
+                }
+            return (line[1 + index / 2] >> ((index & 1) * 16)) & 4095;
+        }
 
         // Cada bit do plano contribui para um dos oito pixels de quatro bits.
         constexpr auto spreadPlane = []
@@ -35,13 +83,15 @@ namespace R2SEGA8::Core
         if (model_ == Model::GameGear)
         {
             const auto low = gameGearCram_[index * 2], high = gameGearCram_[index * 2 + 1];
+            rasterColors_[index] = low | (high << 8);
             palette_[index] = {std::uint8_t((low & 15) * 17), std::uint8_t((low >> 4) * 17),
                                std::uint8_t(high * 17), 255};
         }
         else
         {
             const auto color = index < 32 ? state_.cram[index] : smsLegacyPalette[index - 32];
-            smsColors_[index] = color & 63;
+            // Expande cada canal de 2 para 4 bits sem alterar a cor do SMS.
+            rasterColors_[index] = ((color & 3) | ((color & 12) << 2) | ((color & 48) << 4)) * 5;
             palette_[index] = {std::uint8_t((color & 3) * 85), std::uint8_t(((color >> 2) & 3) * 85),
                                std::uint8_t(((color >> 4) & 3) * 85), 255};
         }
@@ -80,7 +130,15 @@ namespace R2SEGA8::Core
         // M4 + M2 + M1, com M3 desligado. O LCD continua exibindo 160 x 144.
         const bool extended = model_ == Model::GameGear && (state_.registers[0] & 6) == 6 &&
                               (state_.registers[1] & 0x18) == 0x10;
-        activeLines_ = extended ? 224 : Height;
+        const unsigned lines = extended ? 224 : Height;
+        if (recording_ && lines != activeLines_)
+        {
+            // A origem da imagem mudou no meio do quadro. Termine este quadro na CPU.
+            materialize(state_.drawingImage, images_[state_.drawingImage]);
+            recorded_[state_.drawingImage] = false;
+            recording_ = compact_ = false;
+        }
+        activeLines_ = lines;
         paletteBase_ = legacy && model_ != Model::GameGear ? 32 : 16;
         if (!(state_.registers[1] & 0x40) || !(legacy || mode4))
             firstVisibleDot_ = Width;
@@ -99,7 +157,7 @@ namespace R2SEGA8::Core
 
     void SegaVDP::deferComposition(bool enabled)
     {
-        enabled = enabled && model_ == Model::MasterSystem && !filters_;
+        enabled = enabled && !filters_;
         if (enabled == deferred())
             return;
         if (enabled)
@@ -108,9 +166,13 @@ namespace R2SEGA8::Core
         {
             for (unsigned i = 0; i < 2; ++i)
                 materialize(i, images_[i]);
+            const bool rebuild = compact_ || skipRaster_;
             deferred_.reset();
+            compact_ = skipRaster_ = false;
+            if (rebuild)
+                prepareSpritePixels();
         }
-        recording_ = skipRaster_ = false;
+        recording_ = skipRaster_ = compact_ = false;
         recorded_.fill(false);
     }
 
@@ -123,16 +185,19 @@ namespace R2SEGA8::Core
     // Reconstrói RGBA somente para snapshots e consumidores que pedem a imagem na CPU.
     void SegaVDP::materialize(unsigned index, Image &image) const
     {
-        unsigned count = recorded_[index] ? Width * Height : 0;
-        if (!count && recording_ && index == state_.drawingImage)
-            count = state_.line * Width + (state_.dot < Width ? state_.dot : Width);
+        const bool current = recording_ && index == state_.drawingImage;
+        const unsigned y = rasterY();
+        const unsigned end = !current || state_.line < (activeLines_ - Height) / 2 ? 0 :
+                             y >= Height ? Width * Height : y * Width + (state_.dot < Width ? state_.dot : Width);
+        const unsigned count = recorded_[index] ? Width * Height : end;
         for (unsigned i = 0; i < count; ++i)
         {
-            const auto cell = (*deferred_)[index].words[i];
-            const auto rgb = (cell & 0x3000u) == 0x1000u ? cell >> 6 : cell;
-            image[i * 4] = (rgb & 3) * 85;
-            image[i * 4 + 1] = ((rgb >> 2) & 3) * 85;
-            image[i * 4 + 2] = ((rgb >> 4) & 3) * 85;
+            const auto *line = current && i < end && i / Width == y && state_.dot < Width
+                                   ? rasterLine_.data() : (*deferred_)[index].words.data() + i / Width * Width;
+            const auto rgb = lineColor(line, i % Width);
+            image[i * 4] = (rgb & 15) * 17;
+            image[i * 4 + 1] = ((rgb >> 4) & 15) * 17;
+            image[i * 4 + 2] = ((rgb >> 8) & 15) * 17;
             image[i * 4 + 3] = 255;
         }
     }
@@ -206,7 +271,7 @@ namespace R2SEGA8::Core
         hardwareSpriteCount_ = s.hardwareSpriteCount;
         images_ = s.images;
         recorded_.fill(false);
-        recording_ = skipRaster_ = false;
+        recording_ = skipRaster_ = compact_ = false;
         if (filters_)
         {
             for (auto &frame : filters_->frames)
@@ -429,10 +494,80 @@ namespace R2SEGA8::Core
         }
     }
 
+    void SegaVDP::beginLine()
+    {
+        rasterLine_[0] = rasterFlags() | compactFlag | (scrollX_ & 7) |
+                         firstVisibleDot_ | (rasterColors_[16 + (state_.registers[7] & 15)] << 4) |
+                         (spriteCount_ << 16);
+        std::memcpy(&rasterLine_[1], rasterColors_.data(), 32 * sizeof(rasterColors_[0]));
+        for (unsigned i = 0; i < spriteCount_; ++i)
+        {
+            const auto &sprite = sprites_[i];
+            auto *pair = &rasterLine_[spritesOffset + i * 2];
+            pair[0] = (sprite.x + 32) | (sprite.doubleWidth << 9);
+            std::memcpy(pair + 1, sprite.planes.data(), 4);
+        }
+    }
+
+    void SegaVDP::recordTile(unsigned x)
+    {
+        const unsigned offset = x - (scrollX_ & 7);
+        const auto &tile = state_.tiles[(offset / 8) & 3];
+        const unsigned slot = x == 192 && offset < 192 ? 32 : offset / 8;
+        rasterLine_[tilesOffset + slot * 2] = tile.pixels;
+        rasterLine_[tilesOffset + slot * 2 + 1] = tile.entry;
+    }
+
+    // Uma escrita no meio da linha só altera os dots seguintes.
+    void SegaVDP::expandLine()
+    {
+        if (!compact_)
+            return;
+        const auto saved = rasterLine_;
+        for (unsigned x = 0; x < state_.dot; ++x)
+            rasterLine_[x] = rasterFlags() | lineColor(saved.data(), x);
+        compact_ = false;
+        prepareSpritePixels();
+    }
+
+    void SegaVDP::prepareCollisionMasks()
+    {
+        // Para o latch basta saber se pelo menos um plano é opaco em cada posição.
+        std::array<unsigned, 9> occupied{};
+        for (unsigned i = 0; i < hardwareSpriteCount_; ++i)
+        {
+            const auto &s = sprites_[i];
+            const auto &p = s.planes;
+            unsigned bits = p[0] | p[1] | p[2] | p[3];
+            if (!bits)
+                continue;
+            unsigned mask = 0;
+            for (unsigned n = 0; n < 8; ++n, bits >>= 1)
+                mask = s.doubleWidth ? (mask << 2) | ((bits & 1) * 3) : (mask << 1) | (bits & 1);
+            if (s.x < 0)
+                mask = s.x <= -16 ? 0 : mask >> -s.x;
+            const unsigned x = s.x < 0 ? 0 : s.x;
+            const unsigned slot = x / 32;
+            const auto shifted = std::uint64_t(mask) << (x & 31);
+            const auto prev = occupied[slot] | (std::uint64_t(occupied[slot + 1]) << 32);
+            unsigned overlap = (prev >> (x & 31)) & mask;
+            occupied[slot] |= static_cast<unsigned>(shifted);
+            occupied[slot + 1] |= static_cast<unsigned>(shifted >> 32);
+            for (unsigned pos = x; overlap && pos < Width; ++pos, overlap >>= 1)
+                if (overlap & 1)
+                    spriteOverlaps_[pos] = 2;
+        }
+    }
+
     void SegaVDP::prepareSpritePixels()
     {
-        spritePixels_.fill(0);
         spriteOverlaps_.fill(0);
+        if (compact_ || (skipRaster_ && (phaserX_ < 0 || phaserY_ < 0)))
+        {
+            prepareCollisionMasks();
+            return;
+        }
+        spritePixels_.fill(0);
         for (unsigned i = 0; i < spriteCount_; ++i)
         {
             const auto &sprite = sprites_[i];
@@ -518,15 +653,14 @@ namespace R2SEGA8::Core
             serviceVRAM();
     }
 
+    template <bool Deferred>
     void SegaVDP::drawPixel()
     {
         // Conserva o buffer de 192 linhas centralizado. As margens ainda participam do raster.
-        const unsigned x = state_.dot, y = state_.line - (activeLines_ - Height) / 2;
+        const unsigned x = state_.dot, y = rasterY();
         if (y >= Height)
             return;
         const bool phaser = phaserX_ >= 0 && phaserY_ >= 0;
-        if (skipRaster_ && !phaser)
-            return;
         const bool visible = x >= firstVisibleDot_;
         const bool mode4 = (state_.registers[0] & 4) != 0;
         unsigned paletteIndex = paletteBase_ + (state_.registers[7] & 15);
@@ -554,13 +688,13 @@ namespace R2SEGA8::Core
                 paletteIndex = paletteBase_ + color;
         }
         const unsigned sprite = visible && renderSprites_ ? spritePixels_[x] : 0;
-        if (recording_)
+        if (Deferred && recording_)
         {
-            // A cor preta também pode ser opaca. O bit 12 indica presença, o 13 prioridade.
-            (*deferred_)[state_.drawingImage].words[y * Width + x] =
-                VideoRaster::MasterSystem | smsColors_[paletteIndex] |
-                (sprite ? 0x1000u | (smsColors_[paletteBase_ + sprite] << 6) : 0u) |
-                (backgroundPriority ? 0x2000u : 0u);
+            // A cor preta também pode ser opaca. O bit 24 indica presença, o 25 prioridade.
+            rasterLine_[x] =
+                rasterFlags() | rasterColors_[paletteIndex] |
+                (sprite ? 0x1000000u | (rasterColors_[paletteBase_ + sprite] << 12) : 0u) |
+                (backgroundPriority ? 0x2000000u : 0u);
             if (!phaser)
                 return;
         }
@@ -616,10 +750,29 @@ namespace R2SEGA8::Core
         // outro dot se já havia meio dot pendente. Evita somar 1 a UINT_MAX.
         unsigned dots = (count >> 1) + (count & state_.masterPhase);
         state_.masterPhase ^= count & 1u;
+        if (deferred())
+            runDots<true>(dots);
+        else
+            runDots<false>(dots);
+    }
+
+    template <bool Deferred>
+    void SegaVDP::runDots(unsigned dots)
+    {
+        const unsigned collisionDelay = model_ == Model::MasterSystem ? smsCollisionDelay : 0;
         while (dots--)
         {
             if (phaserPulse_)
                 --phaserPulse_;
+            // Em TAB, dots ímpares da área ativa não fazem buscas de VRAM.
+            // Mesmo sem imagem, o latch de colisão ainda pode mudar neste dot.
+            if (Deferred && skipRaster_ && (state_.dot & 1) && state_.dot < Width && phaserX_ < 0)
+            {
+                if (state_.dot >= collisionDelay)
+                    detectSpriteCollision(state_.dot - collisionDelay);
+                ++state_.dot;
+                continue;
+            }
             if (state_.dot == 0 && state_.line < activeLines_)
             {
                 if (blankStart_ < Height && (state_.registers[1] & 0x40))
@@ -629,7 +782,7 @@ namespace R2SEGA8::Core
                     state_.horizontalScroll = state_.registers[8];
                 if (state_.line == 0)
                 {
-                    recording_ = deferred() && !skipRaster_;
+                    recording_ = Deferred && !skipRaster_;
                     state_.verticalScroll = state_.registers[9];
                 }
                 prepareBackgroundLine();
@@ -644,7 +797,11 @@ namespace R2SEGA8::Core
                 }
                 if (!spriteSelectionValid_)
                     selectSprites(state_.line); // Inicialização antes da primeira linha emulada.
+                compact_ = Deferred && recording_ && rasterY() < Height && (state_.registers[0] & 4) && firstVisibleDot_ < Width &&
+                           renderTiles_ && renderSprites_ && (phaserX_ < 0 || phaserY_ < 0);
                 prepareSprites();
+                if (Deferred && compact_)
+                    beginLine();
             }
             if (state_.dot == Width)
                 selectSprites((state_.line + 1) % linesPerFrame());
@@ -663,11 +820,26 @@ namespace R2SEGA8::Core
                 fetchTile(23, 4);
                 fetchTile(23, 6);
             }
-            if (state_.line < activeLines_ && state_.dot < Width)
-                drawPixel();
+            if (state_.line < activeLines_ && state_.dot < Width &&
+                (!Deferred || !skipRaster_ || (phaserX_ >= 0 && phaserY_ >= 0)))
+            {
+                if (Deferred && compact_)
+                {
+                    if (((state_.dot ^ scrollX_) & 7) == 0 || state_.dot == 192)
+                        recordTile(state_.dot);
+                }
+                else
+                    drawPixel<Deferred>();
+                if (Deferred && recording_ && state_.dot == Width - 1 && rasterY() < Height)
+                {
+                    auto *dst = (*deferred_)[state_.drawingImage].words.data() + rasterY() * Width;
+                    const unsigned words = compact_ ? spritesOffset + spriteCount_ * 2 : Width;
+                    std::memcpy(dst, rasterLine_.data(), words * sizeof(*dst));
+                    compact_ = false;
+                }
+            }
             // O latch de colisão segue o processamento do pixel com atraso;
             // continua na borda direita para incluir o último pixel ativo.
-            const unsigned collisionDelay = model_ == Model::MasterSystem ? 10 : 0;
             if (state_.line < activeLines_ && state_.dot >= collisionDelay && state_.dot < Width + collisionDelay)
                 detectSpriteCollision(state_.dot - collisionDelay);
             // O raster usa a origem do pixel ativo. Os instantes do Master System
@@ -724,7 +896,7 @@ namespace R2SEGA8::Core
                 {
                     blankStart_ = Height;
                     recorded_[state_.drawingImage] = recording_;
-                    recording_ = skipRaster_ = false;
+                    recording_ = skipRaster_ = compact_ = false;
                     state_.drawingImage ^= 1;
                     if (filters_)
                         filters_->cached = false;
@@ -742,7 +914,8 @@ namespace R2SEGA8::Core
         const auto *pixels = presentedImage().data();
         // A área do portátil começa em (48, 24); o passo continua sendo o da imagem completa.
         if (model_ == Model::GameGear)
-            return {pixels + (24 * Width + 48) * 4, 160, 144, Width * 4, state_.completedFrames};
+            return {pixels + (VideoRaster::LcdY * Width + VideoRaster::LcdX) * 4,
+                    VideoRaster::LcdWidth, VideoRaster::LcdHeight, Width * 4, state_.completedFrames};
         return {pixels, Width, Height, Width * 4, state_.completedFrames};
     }
 
@@ -796,6 +969,7 @@ namespace R2SEGA8::Core
                 gameGearCramLatch_ = value;
             else
             {
+                expandLine();
                 gameGearCram_[address - 1] = gameGearCramLatch_;
                 gameGearCram_[address] = value & 0x0f;
                 updateColor(address >> 1);
@@ -803,6 +977,7 @@ namespace R2SEGA8::Core
         }
         else if (state_.code == 3)
         {
+            expandLine();
             const unsigned index = state_.address & 0x1f;
             state_.cram[index] = value & 0x3f;
             updateColor(index);
@@ -847,6 +1022,8 @@ namespace R2SEGA8::Core
             const bool wasLegacyGraphics = legacyGraphics();
             const auto oldR1 = state_.registers[1];
             const unsigned index = value & 0x0f;
+            if (index <= 1 || index == 7)
+                expandLine();
             state_.registers[index] = static_cast<std::uint8_t>(state_.address);
             if (index <= 1)
                 updateDisplayMode();

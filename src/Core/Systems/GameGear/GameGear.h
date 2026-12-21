@@ -32,6 +32,10 @@ namespace R2SEGA8::Core
 
         // Retorna a área visível do último quadro completo do Game Gear.
         VideoFrame videoFrame() const override { return vdp_.frame(); }
+        void deferComposition(bool enabled) override { vdp_.deferComposition(enabled); }
+        bool deferred() const override { return vdp_.deferred(); }
+        const VideoRaster *completedRaster() const override { return vdp_.completedRaster(); }
+        void skipNextRaster() override { vdp_.skipNextRaster(); }
 
         // Informa que o áudio possui dois canais intercalados.
         unsigned audioChannels() const override { return 2; }
