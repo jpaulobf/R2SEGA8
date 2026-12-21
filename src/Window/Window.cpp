@@ -51,8 +51,7 @@ namespace R2SEGA8::Window
         SDL_Window *window = nullptr;
         SDL_Renderer *renderer = nullptr;
         RendererSelection backend;
-        static constexpr int DirectGPU = -2;
-        int previousRenderer = -1;
+        static constexpr int DirectGPU = RendererSelection::DirectGPU;
         using Shader = DisplayShader;
         Shader shader = Shader::None;
         VideoPresenter videoPresenter;
@@ -221,7 +220,8 @@ namespace R2SEGA8::Window
                 profile.joystick[i] = callbacks.playerUsesJoystick(i);
             profile.scale = displayScale;
             profile.shader = shader;
-            profile.renderer = backend.active == DirectGPU ? previousRenderer : backend.active;
+            profile.renderer = backend.cpuRenderer();
+            profile.renderWithGPU = backend.renderWithGPU;
             profile.fullscreen = fullscreen;
             profile.resolution = fullscreenController.selected();
             return profile;
@@ -249,11 +249,7 @@ namespace R2SEGA8::Window
             for (unsigned i = 0; i < profile.joystick.size(); ++i)
                 callbacks.setPlayerJoystick(i, profile.joystick[i]);
             shader = profile.shader;
-            if (profile.renderer >= 0)
-            {
-                backend.pending = profile.renderer;
-                backend.persist = false;
-            }
+            backend.requestGPU(profile.renderWithGPU, profile.renderer);
             if (profile.resolution < 0)
                 fullscreenController.selectDesktop();
             else
@@ -353,21 +349,6 @@ namespace R2SEGA8::Window
                                     stateSlot = slot;
                             }
                         }
-#ifdef _WIN32
-                        // O protótipo compartilha o dispositivo do renderizador GPU da SDL.
-                        const bool supportsGPU = type == Common::SystemType::SG1000 ||
-                                                 type == Common::SystemType::MasterSystem ||
-                                                 type == Common::SystemType::GameGear;
-                        if (callbacks.raster && supportsGPU)
-                        {
-                            if (backend.active != DirectGPU)
-                                previousRenderer = backend.active;
-                            backend.pending = DirectGPU;
-                            backend.persist = false;
-                        }
-                        else if (backend.active == DirectGPU && !supportsGPU && !backend.pending)
-                            backend.pending = previousRenderer;
-#endif
                         // Atualiza somente após a aplicação confirmar o carregamento sem lançar exceção.
                         romName = name;
                         updateTitle(); }),
@@ -552,12 +533,21 @@ namespace R2SEGA8::Window
                     destroyRenderer();
                     replaceRenderWindow();
                 }
-                const char *driver = requested == DirectGPU ? SDL_GPU_RENDERER :
-                                     requested < 0 ? nullptr : renderBackends[requested].driver;
+                const char *driver = requested == DirectGPU ? SDL_GPU_RENDERER : requested < 0 ? nullptr
+                                                                                               : renderBackends[requested].driver;
                 if (!createRenderer(driver))
                 {
                     const std::string error = SDL_GetError();
                     destroyRenderer();
+                    if (requested == DirectGPU)
+                    {
+                        std::cerr << "VDPGPU unavailable (" << error << "). Restoring previous renderer.\n";
+                        backend.fallbackToCPU();
+                        backend.pending.reset();
+                        replaceRenderWindow();
+                        selectRenderer(backend.previous, false);
+                        return;
+                    }
                     if (requested == 0)
                         throw std::runtime_error(error);
                     // Uma tentativa parcial também pode deixar a janela incompatível.
@@ -580,8 +570,14 @@ namespace R2SEGA8::Window
         {
             for (int i = 0; i < SDL_GetNumRenderDrivers(); ++i)
                 if (const auto *name = SDL_GetRenderDriver(i))
+                {
                     if (const int index = rendererIndex(name); index >= 0)
                         backend.available[index] = true;
+#ifdef _WIN32
+                    if (callbacks.raster && std::string_view(name) == SDL_GPU_RENDERER)
+                        backend.gpuAvailable = true;
+#endif
+                }
             std::ifstream config(rendererPath);
             std::string saved;
             std::getline(config, saved);
@@ -654,7 +650,10 @@ namespace R2SEGA8::Window
                 state.perform({ProfileAction::Restore, false});
         }
         if (const auto *hint = SDL_GetHint(SDL_HINT_RENDER_DRIVER); hint && *hint)
+        {
             state.backend.pending.reset();
+            state.backend.renderWithGPU = false;
+        }
         state.resizeDisplay(state.pendingDisplayScale ? std::exchange(state.pendingDisplayScale, 0u) : state.displayScale);
         if (state.pendingFullscreen != Impl::Fullscreen::None)
             state.setFullscreen(std::exchange(state.pendingFullscreen, Impl::Fullscreen::None));
@@ -1062,7 +1061,8 @@ namespace R2SEGA8::Window
             }
             if (state.callbacks.frame)
                 state.videoPresenter.draw(state.window, state.renderer, state.nativeSize,
-                                          state.displayWidth(), state.fullscreen, state.shader, state.callbacks, state.acceptsPointer());
+                                          state.displayWidth(), state.fullscreen, state.shader, state.callbacks, state.acceptsPointer(),
+                                          state.backend);
             // Consome as consultas antes das ações, que podem invalidar os bytes apresentados.
             if (!fullscreen)
             {
