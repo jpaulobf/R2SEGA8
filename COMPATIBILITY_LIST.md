@@ -210,6 +210,20 @@ Use **1 estrela** se a ROM não abrir ou se o teste confirmar que ela não chega
 | Lost World, The - Jurassic Park | USA | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
 | Lucky Dime Caper Starring Donald Duck, The | USA, Europe, Brazil | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
 | Madden 96 | USA, Europe | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Madden NFL 95 | USA | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Magical Puzzle Popils (En,Ja) | World | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Majors, The - Pro Baseball | USA | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Marble Madness | USA, Europe | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Mega Man | USA | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Mickey's Ultimate Challenge | USA | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Micro Machines | USA, Europe | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Mighty Morphin Power Rangers | USA, Europe | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Mighty Morphin Power Rangers - The Movie | USA, Europe | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| MLBPA Baseball | USA | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Monster Truck Wars | USA, Europe | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Mortal Kombat | USA, Europe | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Mortal Kombat II | World | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
+| Ms. Pac-Man | USA | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
 | Ristar ~ Ristar - The Shooting Star | World | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
 | RoboCop versus The Terminator | USA, Europe | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
 | Sonic The Hedgehog 2 | World | ⭐⭐⭐⭐⭐ | (SFI) / (NDI) |
