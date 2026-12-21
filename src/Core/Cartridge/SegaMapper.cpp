@@ -4,12 +4,13 @@
 namespace R2SEGA8::Core
 {
     SegaMapper::SegaMapper(const Cartridge &cartridge)
+        : codemasters_(cartridge.profile() == CartridgeProfile::Codemasters)
     {
-        if ((cartridge.profile() != CartridgeProfile::PlainROM && cartridge.profile() != CartridgeProfile::Codemasters &&
+        if ((cartridge.profile() != CartridgeProfile::PlainROM && !codemasters_ &&
              cartridge.profile() != CartridgeProfile::GameGearSMS) ||
             cartridge.rom().size() > 0x100000)
             throw std::runtime_error("The Sega mapper profile supports ROMs up to 1 MiB and does not support this cartridge profile.");
-        if (cartridge.profile() == CartridgeProfile::Codemasters)
+        if (codemasters_)
             state_.banks = {0, 1, 0};
         // Linhas de endereço ausentes espelham bancos em potências de dois.
         std::size_t bankCount = 1;
@@ -22,25 +23,34 @@ namespace R2SEGA8::Core
     {
         if (address >= 0xc000)
             return ram[address & 0x1fff];
-        const bool sega = cartridge.profile() != CartridgeProfile::Codemasters;
-        if (sega && address >= 0x8000 && (state_.control & 0x08))
+        if (codemasters_ && address >= 0xa000 && ramEnabled(state_))
+            return cartridge.ram()[address - 0xa000];
+        if (!codemasters_ && address >= 0x8000 && ramEnabled(state_))
             return cartridge.ram()[(state_.control & 0x04 ? 0x4000 : 0) + (address & 0x3fff)];
         const auto slot = address >> 14;
         // Só o mapeador Sega mantém o primeiro KiB fixo no banco zero.
-        const auto bank = sega && address < 0x0400 ? 0 : (state_.banks[slot] & bankMask_);
+        const auto bank = !codemasters_ && address < 0x0400 ? 0 : (state_.banks[slot] & bankMask_);
         const auto offset = bank * 0x4000 + (address & 0x3fff);
         return offset < cartridge.rom().size() ? cartridge.rom()[offset] : 0xff;
     }
 
     void SegaMapper::write(Cartridge &cartridge, std::vector<std::uint8_t> &ram, std::uint16_t address, std::uint8_t value)
     {
-        if (cartridge.profile() == CartridgeProfile::Codemasters)
+        if (codemasters_)
         {
-            // Cada janela de 16 KiB inteira seleciona seu próprio banco.
-            if (address < 0xc000)
-                state_.banks[address >> 14] = value;
-            else
+            // https://www.smspower.org/Development/Mappers
+            // A RAM volátil de Ernie Els Golf ocupa apenas a metade superior da janela 2.
+            if (address >= 0xc000)
                 ram[address & 0x1fff] = value;
+            else if (address >= 0xa000 && ramEnabled(state_))
+                cartridge.ram()[address - 0xa000] = value;
+            else
+            {
+                const auto slot = address >> 14;
+                if (slot == 1 && (value & 0x80) && cartridge.ram().empty())
+                    cartridge.ram().resize(CodemastersRamSize);
+                state_.banks[slot] = value;
+            }
             return;
         }
         if (address >= 0xc000)

@@ -12,12 +12,20 @@ namespace R2SEGA8::Core
     {
     public:
         static constexpr std::size_t SramSize = 0x8000;
+        static constexpr std::size_t CodemastersRamSize = 0x2000;
+
+        std::size_t cartridgeRamSize() const { return codemasters_ ? CodemastersRamSize : SramSize; }
 
         struct State
         {
             std::array<std::uint8_t, 3> banks{{0, 1, 2}};
             std::uint8_t control = 0;
         };
+
+        bool ramEnabled(const State &state) const
+        {
+            return codemasters_ ? (state.banks[1] & 0x80) != 0 : (state.control & 0x08) != 0;
+        }
 
         // Inicializa os bancos e valida o perfil e o tamanho da ROM.
         explicit SegaMapper(const Cartridge &cartridge);
@@ -31,6 +39,7 @@ namespace R2SEGA8::Core
         void setState(const State &state) { state_ = state; }
 
     private:
+        const bool codemasters_;
         State state_{};
         std::size_t bankMask_ = 0;
     };
