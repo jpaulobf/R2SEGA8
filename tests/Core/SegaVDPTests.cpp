@@ -83,6 +83,22 @@ namespace
         check((*dst)[lastRow] == last * Raster::Width + Raster::LcdX, "LCD per-pixel crop");
     }
 
+    void interruptFastForward(SegaVDP &vdp, unsigned ticks)
+    {
+        const auto *held = vdp.completedRaster();
+        const auto start = vdp.state().completedFrames;
+        check(held != nullptr, "Missing raster before fast forward");
+        for (unsigned i = 1; i <= 3; ++i)
+        {
+            vdp.skipNextRaster();
+            vdp.runMasterTicks(ticks);
+            check(vdp.completedRaster() == held && vdp.state().completedFrames == start + i,
+                  "Fast forward lost the last complete raster or stopped the VDP");
+        }
+        vdp.runMasterTicks(ticks);
+        check(vdp.completedRaster() && vdp.completedRaster() != held, "No new raster after fast forward");
+    }
+
     void deferredMasterSystem()
     {
         for (auto model : {SegaVDP::Model::GameGear, SegaVDP::Model::GameGearSMS})
@@ -92,6 +108,7 @@ namespace
             gg->runMasterTicks(SegaVDP::MasterTicksPerFrame);
             const auto *raster = gg->completedRaster();
             check(raster && raster->lcd() == (model == SegaVDP::Model::GameGear), "Game Gear display mode");
+            interruptFastForward(*gg, SegaVDP::MasterTicksPerFrame);
         }
         for (bool pal : {false, true})
         {
@@ -106,11 +123,8 @@ namespace
             check(sms->completedRaster(), "Missing SMS raster");
             pixel(*sms, 9, 0, 255, 0, 0);
             pixel(*sms, 10, 0, 0, 255, 0);
-            sms->skipNextRaster();
-            sms->runMasterTicks(ticks);
-            check(!sms->completedRaster(), "Skipped SMS raster was presented");
-            sms->runMasterTicks(ticks);
-            check(sms->completedRaster(), "No SMS raster after fast forward");
+            interruptFastForward(*sms, ticks);
+            pixel(*sms, 9, 0, 0, 255, 0);
             sms->runMasterTicks(20);
             sms->setVideoFilters(true, false);
             check(sms->deferred(), "Mode 4 filter stopped GPU capture");

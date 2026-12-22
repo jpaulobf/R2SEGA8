@@ -977,11 +977,16 @@ namespace R2SEGA8::Core
                 if (++state_.line == activeLines_)
                 {
                     blankStart_ = Height;
-                    recorded_[state_.drawingImage] = recording_;
+                    // Soltar TAB pode interromper o lote antes da próxima captura.
+                    // Conserve a última imagem completa até haver outra para publicar.
+                    if (!skipRaster_)
+                    {
+                        recorded_[state_.drawingImage] = recording_;
+                        state_.drawingImage ^= 1;
+                        if (filters_)
+                            filters_->cached = false;
+                    }
                     recording_ = skipRaster_ = compact_ = false;
-                    state_.drawingImage ^= 1;
-                    if (filters_)
-                        filters_->cached = false;
                     ++state_.completedFrames;
                 }
                 else if (state_.line == linesPerFrame())
