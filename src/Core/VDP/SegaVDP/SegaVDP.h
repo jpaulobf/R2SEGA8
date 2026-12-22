@@ -251,6 +251,7 @@ namespace R2SEGA8::Core
         void requestVRAM(bool write, std::uint8_t data = 0);
         void serviceVRAM();
         void fetchTile(unsigned column, unsigned phase, bool locked = false);
+        void clockEvenDot();
         void clockMode4();
         void fetchSprite(unsigned slot, unsigned phase);
         unsigned scrollX_, lowPlaneMask_, highPlaneMask_;

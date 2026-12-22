@@ -628,7 +628,7 @@ namespace R2SEGA8::Core
         }
     }
 
-    void SegaVDP::fetchTile(unsigned column, unsigned phase, bool locked)
+    inline void SegaVDP::fetchTile(unsigned column, unsigned phase, bool locked)
     {
         auto &tile = state_.tiles[column & 3];
         if (!phase)
@@ -645,7 +645,16 @@ namespace R2SEGA8::Core
             tile.pixels |= patternRows_[tile.pattern & highPlaneMask_] & 0xccccccccu;
     }
 
-    void SegaVDP::clockMode4()
+    inline void SegaVDP::clockEvenDot()
+    {
+        if (state_.line < activeLines_ || state_.line + 1u == linesPerFrame() ||
+            (state_.line + 2u == linesPerFrame() && state_.dot >= 318))
+            clockMode4();
+        else if (state_.accessPending)
+            serviceVRAM();
+    }
+
+    inline void SegaVDP::clockMode4()
     {
         // Origem no primeiro pixel ativo. As buscas do fundo adiantam oito dots.
         const unsigned dot = state_.dot;
@@ -794,6 +803,20 @@ namespace R2SEGA8::Core
             state_.dot += dots;
             return;
         }
+        // Após a última colisão da borda e fora dos eventos de HBlank,
+        // restam apenas buscas pares, no máximo uma por T-state.
+        if (x >= Width + smsCollisionDelay && dots && dots <= 2 && !phaserPulse_ &&
+            (x + dots <= HBlankEventDot - 2 || (x > HBlankEventDot + 1 && x + dots < DotsPerLine)))
+        {
+            const unsigned even = x + (x & 1);
+            if (even < x + dots && (state_.registers[0] & 4))
+            {
+                state_.dot = even;
+                clockEvenDot();
+            }
+            state_.dot = x + dots;
+            return;
+        }
         if (!deferred())
             return runDots<false>(dots);
 
@@ -871,13 +894,7 @@ namespace R2SEGA8::Core
             if (state_.dot == Width)
                 selectSprites((state_.line + 1) % linesPerFrame());
             if (!(state_.dot & 1) && (state_.registers[0] & 4))
-            {
-                if (state_.line < activeLines_ || state_.line + 1u == linesPerFrame() ||
-                    (state_.line + 2u == linesPerFrame() && state_.dot >= 318))
-                    clockMode4();
-                else if (state_.accessPending)
-                    serviceVRAM();
-            }
+                clockEvenDot();
             // Com scroll fino a trava vertical pode dividir a última célula móvel.
             if (state_.dot == 192 && state_.line < activeLines_ && (state_.registers[0] & 0x84) == 0x84 && (scrollX_ & 7))
             {
