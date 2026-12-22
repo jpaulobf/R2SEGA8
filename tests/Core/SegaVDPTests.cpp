@@ -1291,6 +1291,33 @@ namespace
         }
     }
 
+    // Os dois grupos de buscas de sprites e a leitura da SAT ocupam a VRAM.
+    // Um T-state pode atravessar o primeiro dot livre ou terminar logo antes.
+    void checkHBlankAccess(bool deferred)
+    {
+        auto vdp = std::make_unique<SegaVDP>();
+        normalTables(*vdp);
+        reg(*vdp, 0, 0x14);
+        reg(*vdp, 1, 0x60);
+        vdp->deferComposition(deferred);
+        unsigned elapsed = 0;
+        for (const unsigned slot : {280u, 314u, 336u})
+        {
+            const unsigned start = slot == 280 ? 267 : slot == 314 ? 291
+                                                                   : 321;
+            vdp->runMasterTicks(start * 2 - elapsed);
+            elapsed = start * 2;
+            const auto value = static_cast<std::uint8_t>(slot);
+            write(*vdp, slot, 1, {value});
+            for (; elapsed < (slot + 1) * 2; elapsed += 3)
+            {
+                check(vdp->state().accessPending && vdp->state().vram[slot] == 0, "Early HBlank write");
+                vdp->runMasterTicks(3);
+            }
+            check(!vdp->state().accessPending && vdp->state().vram[slot] == value, "Missed HBlank write");
+        }
+    }
+
     void checkMasterClock(bool pal, bool gameGear, bool deferred = false)
     {
         auto create = [&]
@@ -1358,6 +1385,8 @@ int main()
     {
         gameGear224Lines(false);
         gameGear224Lines(true);
+        checkHBlankAccess(false);
+        checkHBlankAccess(true);
         checkMasterClock(false, false);
         checkMasterClock(true, false);
         checkMasterClock(false, true);
