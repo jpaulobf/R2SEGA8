@@ -20,7 +20,7 @@ namespace
             throw std::runtime_error(message);
     }
 
-    struct Bus final : R2SEGA8::Core::Z80Bus
+    struct Bus : R2SEGA8::Core::Z80Bus
     {
         std::array<std::uint8_t, 65536> memory{};
         mutable std::vector<std::pair<unsigned, unsigned>> reads;
@@ -93,6 +93,50 @@ namespace
         state.sp = 0x9000;
         state.ix = state.iy = 0x4000;
         cpu.setState(state);
+    }
+
+    // O barramento muda WAIT durante T2 de M1 e de LD A,(HL), depois
+    // solicita o barramento no fim da leitura e dispara uma NMI.
+    void compareCycleBudgets()
+    {
+        struct TimedBus final : Bus
+        {
+            Z80 *cpu = nullptr;
+            std::vector<std::tuple<unsigned, unsigned, unsigned, bool, bool>> trace;
+            void clock(const Z80Pins &pins) override
+            {
+                Bus::clock(pins);
+                trace.emplace_back(pins.address, pins.data, pins.signals, pins.addressValid, pins.dataValid);
+                cpu->setWAIT(ticks == 2 || ticks == 3 || ticks == 8 || ticks == 9);
+                cpu->setBusRequest(ticks >= 11 && ticks < 14);
+                cpu->setNMI(ticks == 29);
+            }
+        };
+        const Program code{"cycle budgets", {0x7e, 0x32, 0x00, 0x50, 0xdb, 0x40, 0x76}, {}};
+        for (unsigned budget : {1u, 2u, 3u, 4u, 7u, 11u, 16u, 64u})
+        {
+            TimedBus single, grouped;
+            Z80 reference(single), cpu(grouped);
+            single.cpu = &reference;
+            grouped.cpu = &cpu;
+            prepare(single, reference, code);
+            prepare(grouped, cpu, code);
+            check(cpu.runCycles(0) == 0 && grouped.trace.empty(), "Orcamento zero avancou o barramento");
+            for (unsigned elapsed = 0; elapsed < 64;)
+            {
+                const unsigned count = std::min(budget, 64u - elapsed);
+                for (unsigned i = 0; i < count; ++i)
+                    reference.tick();
+                elapsed += count;
+                check(cpu.runCycles(count) == count && cpu.state().cycles == elapsed && grouped.ticks == elapsed,
+                      "runCycles excedeu o orcamento");
+                check(architecture(reference.state()) == architecture(cpu.state()) &&
+                          reference.state().wz == cpu.state().wz && reference.instructionBoundary() == cpu.instructionBoundary() &&
+                          single.trace == grouped.trace && single.reads == grouped.reads && single.writes == grouped.writes &&
+                          single.portReads == grouped.portReads,
+                      "runCycles divergiu de tick durante WAIT, BUSREQ ou NMI");
+            }
+        }
     }
 
     // UM0080: BUSREQ deve ser atendido ao final de cada M-cycle, inclusive ciclos internos completos.
@@ -475,6 +519,19 @@ namespace
         };
         const WaitCase cases[] = {{"Prefix M1", {0xdd, 0x21, 0x34, 0x12}, 6, 14},
                                   {"JR taken", {0x18, 0xfe}, 6, 12},
+                                  {"LD SP,nn", {0x31, 0x34, 0x12}, 9, 10},
+                                  {"LD H,n", {0x26, 0x80}, 6, 7},
+                                  {"ADC A,n", {0xce, 0xff}, 6, 7},
+                                  {"LDIR read", {0xed, 0xb0}, 10, 21},
+                                  {"LDD write", {0xed, 0xa8}, 13, 16},
+                                  {"OUTI read", {0xed, 0xa3}, 11, 16},
+                                  {"OTDR output", {0xed, 0xbb}, 15, 21},
+                                  {"LD A,(HL)", {0x7e}, 6, 7},
+                                  {"JP nn", {0xc3, 0x34, 0x12}, 9, 10},
+                                  {"BIT 7,(IY-1)", {0xfd, 0xcb, 0xff, 0x7e}, 10, 20},
+                                  {"BIT 0,(IX+1)", {0xdd, 0xcb, 0x01, 0x46}, 13, 20},
+                                  {"RES 0,(IY-1)", {0xfd, 0xcb, 0xff, 0x86}, 18, 23},
+                                  {"RLC (IX+1),B", {0xdd, 0xcb, 0x01, 0x00}, 22, 23},
                                   {"DJNZ taken", {0x10, 0x00}, 7, 13},
                                   {"Memory write", {0x32, 0x00, 0x40}, 12, 13},
                                   {"OUT", {0xd3, 0x40}, 10, 11},
@@ -549,7 +606,10 @@ int main(int argc, char **argv)
             prefixStateBoundary();
         }
         if (group == "all" || group == "wait")
+        {
+            compareCycleBudgets();
             waitAndSnapshots();
+        }
     }
     catch (const std::exception &error)
     {
