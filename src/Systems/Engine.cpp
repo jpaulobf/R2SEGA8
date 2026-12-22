@@ -620,13 +620,6 @@ int R2SEGA8::Systems::Engine::run()
                         if (last && !debugActive && !window.isMinimized())
                         {
                             presented = true;
-                            if (paceDisplay)
-                            {
-                                const auto presentTime = Clock::now();
-                                if (nextFastDisplay > presentTime || nextFastDisplay + refresh < presentTime)
-                                    nextFastDisplay = presentTime;
-                                nextFastDisplay += refresh;
-                            }
                             const bool advanced = worker.duringPresentation(advance, [&](auto start)
                                                                             { window.render([&]
                                                                                             {
@@ -634,6 +627,11 @@ int R2SEGA8::Systems::Engine::run()
                                         start(); }); });
                             if (!advanced)
                                 break;
+                            // Durante TAB com GPU, Present pode bloquear mesmo sem VSync.
+                            // Conte o intervalo a partir do fim do lote para que essa espera
+                            // não encurte o próximo e prenda a emulação em oito quadros.
+                            if (paceDisplay)
+                                nextFastDisplay = Clock::now() + refresh;
                         }
                         else
                             advance();
