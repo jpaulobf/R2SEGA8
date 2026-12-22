@@ -117,8 +117,13 @@ namespace R2SEGA8::Core
         // A decisão é a mesma no início do ciclo e ao retomar a instrução.
         CycleKind firstCycle() const;
 
+        // Consome até um ciclo de máquina, respeitando o orçamento de T-states.
+        // Retorna true somente ao concluir a instrução ou interrupção.
+        bool advanceCycle(std::uint64_t &remaining);
+
         // Agenda o próximo byte sequencial sem reexecutar a instrução parcial.
         bool continueFetch();
+        bool continuePrefix(std::uint8_t opcode);
 
         // Atualiza Q e o atraso de EI ao completar uma instrução sem interrupção.
         void finishInstruction();

@@ -21,6 +21,11 @@ namespace R2SEGA8::Core
             Prefix,
             Complete,
             Relative,
+            AddHL,
+            IncDec16,
+            Djnz,
+            LoadHL,
+            Jump,
             Port
         };
         constexpr auto following = []
@@ -38,8 +43,17 @@ namespace R2SEGA8::Core
                     table[op] = Following::Complete;
                 else if (op == 0xcb || op == 0xed || op == 0xdd || op == 0xfd)
                     table[op] = Following::Prefix;
+                else if ((op & 0xc7) == 0x46) // LD r,(HL), exceto HALT já tratado
+                    table[op] = Following::LoadHL;
+                else if ((op & 0xcf) == 0x09)
+                    table[op] = Following::AddHL;
+                else if ((op & 0xc7) == 0x03)
+                    table[op] = Following::IncDec16;
+                else if (op == 0x10)
+                    table[op] = Following::Djnz;
+                else if ((op & 0xc7) == 0xc2 || op == 0xc3)
+                    table[op] = Following::Jump;
                 else if ((op & 0xcf) == 0x01 || (op & 0xe7) == 0x22 || // LD rr,nn e LD com (nn)
-                         (op & 0xc7) == 0xc2 || op == 0xc3 ||          // JP
                          (op & 0xc7) == 0xc4 || op == 0xcd)            // CALL
                     table[op] = Following::Immediate16;
                 else if ((op & 0xe7) == 0x20 || op == 0x18)
@@ -194,29 +208,177 @@ namespace R2SEGA8::Core
         s_.busRequest = busRequestLine_;
     }
 
+    bool Z80::continuePrefix(Byte opcode)
+    {
+        // DD/FD CB d op. Depois dos dois M1, d e op usam leituras comuns.
+        // resume() aplica a operação CB e agenda a escrita, se houver.
+        if ((opcode == 0xdd || opcode == 0xfd) && completed_[1].result == 0xcb)
+        {
+            const auto ir = word(s_.i, s_.r);
+            switch (completedCount_)
+            {
+            case 2:
+                ++s_.pc;
+                refresh();
+                cycle_ = {CycleKind::Read, s_.pc, word(s_.i, s_.r), 0, 0, 0, 3};
+                return true;
+            case 3:
+                ++s_.pc;
+                s_.wz = static_cast<Word>(pair(2, opcode == 0xdd ? 1 : 2) +
+                                          static_cast<std::int8_t>(cycle_.result));
+                cycle_ = {CycleKind::Read, s_.pc, ir, 0, 0, 0, 3};
+                return true;
+            case 4:
+                ++s_.pc;
+                cycle_ = {CycleKind::Internal, cycle_.address, ir, 0, 0, 0, 2};
+                return true;
+            case 5:
+                cycle_ = {CycleKind::Read, s_.wz, ir, 0, 0, 0, 3};
+                return true;
+            case 6:
+                cycle_ = {CycleKind::Internal, cycle_.address, ir, 0, 0, 0, 1};
+                return true;
+            default:
+                return false;
+            }
+        }
+        // LDI/LDD e OUTI/OUTD, inclusive as formas repetidas. O decodificador
+        // comum termina os flags e decide a repetição depois da transferência.
+        if (opcode != 0xed)
+            return false;
+        const Byte operation = completed_[1].result & 0xe7;
+        if (operation != 0xa0 && operation != 0xa3)
+            return false;
+        const bool output = operation == 0xa3;
+        if (completedCount_ == 2)
+        {
+            ++s_.pc;
+            refresh();
+            if (output)
+                cycle_ = {CycleKind::Internal, cycle_.refreshAddress, word(s_.i, s_.r), 0, 0, 0, 1};
+            else
+                cycle_ = {CycleKind::Read, hl(), word(s_.i, s_.r), 0, 0, 0, 3};
+        }
+        else if (completedCount_ == 3)
+        {
+            if (output)
+                cycle_ = {CycleKind::Read, hl(), word(s_.i, s_.r), 0, 0, 0, 3};
+            else
+                cycle_ = {CycleKind::Write, pair(1), word(s_.i, s_.r), cycle_.result, 0, 0, 3};
+        }
+        else if (completedCount_ == 4)
+        {
+            if (output)
+            {
+                --s_.b;
+                cycle_ = {CycleKind::Output, pair(0), word(s_.i, s_.r), cycle_.result, 0, 0, 4};
+            }
+            else
+                cycle_ = {CycleKind::Internal, cycle_.address, word(s_.i, s_.r), 0, 0, 0, 2};
+        }
+        else
+            return false;
+        return true;
+    }
+
     bool Z80::continueFetch()
     {
-        if (completedCount_ > 2 || completed_[0].kind != CycleKind::Fetch || initial_.prefix)
+        if (completed_[0].kind != CycleKind::Fetch || initial_.prefix)
             return false;
         const Byte opcode = completed_[0].result;
         const auto next = following[opcode];
         if (next == Following::Decode)
             return false;
-        if (completedCount_ == 2 && next != Following::Immediate16)
+        if (completedCount_ > 1)
         {
-            // O operando já foi lido. O decodificador continua responsável
-            // por validar o histórico e aplicar os efeitos ao fim do ciclo.
-            if (next == Following::Relative && (opcode == 0x18 || condition((opcode >> 3) & 3)))
-                cycle_ = {CycleKind::InternalCycle, cycle_.address, word(s_.i, s_.r), 0, 0, 0, 5};
-            else if (next == Following::Port)
+            if (next == Following::Prefix)
+                return continuePrefix(opcode);
+            // Ao restaurar um snapshot, flagsChanged_ pode vir de outra instrução.
+            flagsChanged_ = false;
+            if (next == Following::AddHL)
+            {
+                // ADD HL,rr conserva os dois ciclos internos de 4 e 3 T-states.
+                if (completedCount_ == 2)
+                {
+                    cycle_ = {CycleKind::InternalCycle, cycle_.address, word(s_.i, s_.r), 0, 0, 0, 3};
+                    return true;
+                }
+                add16(pair(opcode >> 4), 0);
+            }
+            else if (next == Following::IncDec16)
+            {
+                const unsigned p = opcode >> 4;
+                setPair(p, static_cast<Word>(pair(p) + ((opcode & 8) ? -1 : 1)));
+            }
+            else if (next == Following::Immediate && opcode != 0x36) // LD (HL),n ainda precisa escrever
+            {
+                ++s_.pc;
+                const unsigned y = (opcode >> 3) & 7;
+                if (opcode < 0x40)
+                    setReg(y, 0, 0, cycle_.result);
+                else
+                    alu(y, cycle_.result);
+            }
+            else if (completedCount_ == 3 && (opcode & 0xcf) == 0x01) // LD rr,nn
+            {
+                ++s_.pc;
+                setPair(opcode >> 4, word(cycle_.result, completed_[1].result));
+            }
+            else if (next == Following::LoadHL)
+                setReg((opcode >> 3) & 7, 0, cycle_.address, cycle_.result);
+            else if (next == Following::Jump && completedCount_ == 3)
+            {
+                ++s_.pc;
+                s_.wz = word(cycle_.result, completed_[1].result);
+                if (opcode == 0xc3 || condition((opcode >> 3) & 7))
+                    s_.pc = s_.wz;
+            }
+            else if (next == Following::Relative || next == Following::Djnz)
+            {
+                // DJNZ estende M1 em um T-state antes de ler o deslocamento.
+                // B muda ao fim da leitura. PC e WZ recebem o destino só
+                // depois dos cinco T-states internos do salto tomado.
+                if (cycle_.kind == CycleKind::Internal)
+                {
+                    cycle_ = {CycleKind::Read, s_.pc, word(s_.i, s_.r), 0, 0, 0, 3};
+                    return true;
+                }
+                if (cycle_.kind == CycleKind::Read)
+                {
+                    ++s_.pc;
+                    const bool take = next == Following::Djnz ? --s_.b != 0
+                                                              : opcode == 0x18 || condition((opcode >> 3) & 3);
+                    if (take)
+                    {
+                        cycle_ = {CycleKind::InternalCycle, cycle_.address, word(s_.i, s_.r), 0, 0, 0, 5};
+                        return true;
+                    }
+                }
+                else
+                {
+                    const auto &operand = completed_[completedCount_ - 2];
+                    const auto displacement = static_cast<std::int8_t>(operand.result);
+                    s_.wz = s_.pc = static_cast<Word>(s_.pc + displacement);
+                }
+            }
+            else if (completedCount_ == 2 && next == Following::Port)
             {
                 const bool output = opcode == 0xd3;
                 cycle_ = {output ? CycleKind::Output : CycleKind::Input, word(s_.a, cycle_.result),
                           word(s_.i, s_.r), output ? s_.a : Byte{0}, 0, 0, 4};
+                ++s_.pc;
+                return true;
+            }
+            else if (completedCount_ == 2 && (next == Following::Immediate16 || next == Following::Jump))
+            {
+                ++s_.pc;
+                cycle_ = {CycleKind::Read, s_.pc, word(s_.i, s_.r), 0, 0, 0, 3};
+                return true;
             }
             else
                 return false;
-            ++s_.pc;
+            active_ = false;
+            finishInstruction();
             return true;
         }
 
@@ -225,8 +387,7 @@ namespace R2SEGA8::Core
 
         // Avança como fetch()/immediate(), sem repetir a leitura do barramento.
         ++s_.pc;
-        if (completedCount_ == 1)
-            refresh();
+        refresh();
         if (next == Following::Complete)
         {
             // O ciclo M1 já terminou. Só restam cálculos de registradores.
@@ -237,6 +398,14 @@ namespace R2SEGA8::Core
                 throw std::logic_error("Unexpected Z80 M1 duration.");
             finishInstruction();
         }
+        else if (next == Following::AddHL)
+            cycle_ = {CycleKind::InternalCycle, cycle_.refreshAddress, word(s_.i, s_.r), 0, 0, 0, 4};
+        else if (next == Following::IncDec16)
+            cycle_ = {CycleKind::Internal, cycle_.refreshAddress, word(s_.i, s_.r), 0, 0, 0, 2};
+        else if (next == Following::Djnz)
+            cycle_ = {CycleKind::Internal, cycle_.refreshAddress, word(s_.i, s_.r), 0, 0, 0, 1};
+        else if (next == Following::LoadHL)
+            cycle_ = {CycleKind::Read, hl(), word(s_.i, s_.r), 0, 0, 0, 3};
         else if (next == Following::Prefix)
         {
             if (opcode == 0xdd || opcode == 0xfd)
@@ -250,6 +419,12 @@ namespace R2SEGA8::Core
 
     bool Z80::tick()
     {
+        std::uint64_t remaining = 1;
+        return advanceCycle(remaining);
+    }
+
+    inline bool Z80::advanceCycle(std::uint64_t &remaining)
+    {
         // Durante BUSACK, nenhuma instrução ou interrupção nova pode começar.
         if (!active_ && busRequestLine_)
         {
@@ -258,6 +433,7 @@ namespace R2SEGA8::Core
             pins_.addressValid = false;
             ++s_.cycles;
             bus_.clock(pins_);
+            --remaining;
             return false;
         }
         if (!active_)
@@ -281,129 +457,151 @@ namespace R2SEGA8::Core
                 resume();
             }
         }
-        pins_ = {};
-        pins_.address = cycle_.address;
         const auto kind = cycle_.kind;
-        const auto phase = cycle_.phase;
+        auto phase = cycle_.phase;
         if (s_.busRequest && phase == 0 && kind != CycleKind::Internal)
         {
-            pins_.signals = Z80Pins::BusAck;
-            pins_.addressValid = false;
+            pins_ = {cycle_.address, 0, Z80Pins::BusAck, false, false};
             ++s_.cycles;
             bus_.clock(pins_);
+            --remaining;
             return false;
         }
-        switch (kind)
+
+        // Fases a partir de zero. A tabela descreve os sinais e o instante
+        // da transferência. O barramento fornece o dado no próprio T-state.
+        using P = Z80Pins;
+        enum Action : Byte
         {
-        case CycleKind::Fetch:
-        case CycleKind::NMI:
-            if (phase < 2)
-                pins_.signals = Z80Pins::M1;
-            if (phase == 1)
-                pins_.signals |= Z80Pins::Memory | Z80Pins::Read;
-            if (phase >= 2)
+            NoAction,
+            ReadMemory,
+            WriteMemory,
+            ReadPort,
+            WritePort,
+            Acknowledge,
+            DriveData
+        };
+        struct Phase
+        {
+            Byte signals = 0;
+            Action action = NoAction;
+            bool refresh = false, wait = false;
+        };
+        static constexpr auto phases = []
+        {
+            std::array<std::array<Phase, 8>, unsigned(CycleKind::Reti) + 1> table{};
+            constexpr Byte read = P::Memory | P::Read, refresh = P::Refresh | P::Memory;
+            auto &fetch = table[unsigned(CycleKind::Fetch)];
+            fetch[0] = {P::M1};
+            fetch[1] = {P::M1 | read, NoAction, false, true};
+            fetch[2] = {refresh, ReadMemory, true};
+            fetch[3] = {refresh, NoAction, true};
+            table[unsigned(CycleKind::NMI)] = fetch;
+            table[unsigned(CycleKind::NMI)][4] = {0, NoAction, true};
+            table[unsigned(CycleKind::Read)][1] = {read, NoAction, false, true};
+            table[unsigned(CycleKind::Read)][2] = {0, ReadMemory};
+            table[unsigned(CycleKind::Write)][1] = {P::Memory | P::Write, DriveData, false, true};
+            table[unsigned(CycleKind::Write)][2] = {0, WriteMemory};
+            table[unsigned(CycleKind::Input)][2] = {P::IO | P::Read, NoAction, false, true};
+            table[unsigned(CycleKind::Input)][3] = {0, ReadPort};
+            table[unsigned(CycleKind::Output)][2] = {P::IO | P::Write, DriveData, false, true};
+            table[unsigned(CycleKind::Output)][3] = {0, WritePort};
+            auto &irq = table[unsigned(CycleKind::Interrupt)];
+            irq[0] = irq[1] = {P::M1};
+            irq[2] = {P::M1 | P::IO};
+            irq[3] = {P::M1 | P::IO, NoAction, false, true};
+            irq[4] = {refresh, Acknowledge, true};
+            irq[5] = {refresh, NoAction, true};
+            irq[6] = {0, NoAction, true};
+            return table;
+        }();
+        const auto clockPhase = [&](const Phase &step)
+        {
+            pins_ = {step.refresh ? cycle_.refreshAddress : cycle_.address, 0, step.signals};
+            // A maioria dos T-states só atualiza os pinos.
+            if (step.action != NoAction)
             {
-                pins_.address = cycle_.refreshAddress;
-                if (phase < 4)
-                    pins_.signals = Z80Pins::Refresh | Z80Pins::Memory;
-                if (phase == 2)
+                switch (step.action)
                 {
-                    cycle_.result = bus_.readMemory(cycle_.address);
-                    pins_.data = cycle_.result;
+                case ReadMemory:
+                    pins_.data = cycle_.result = bus_.readMemory(cycle_.address);
                     pins_.dataValid = true;
-                }
-            }
-            break;
-        case CycleKind::Read:
-            if (phase == 1)
-                pins_.signals = Z80Pins::Memory | Z80Pins::Read;
-            if (phase == 2)
-            {
-                cycle_.result = bus_.readMemory(cycle_.address);
-                pins_.data = cycle_.result;
-                pins_.dataValid = true;
-            }
-            break;
-        case CycleKind::Write:
-            if (phase == 1)
-            {
-                pins_.signals = Z80Pins::Memory | Z80Pins::Write;
-                pins_.data = cycle_.data;
-                pins_.dataValid = true;
-            }
-            if (phase == 2)
-                bus_.writeMemory(cycle_.address, cycle_.data);
-            break;
-        case CycleKind::Input:
-        case CycleKind::Output:
-            if (phase == 2)
-            {
-                pins_.signals = Z80Pins::IO | (kind == CycleKind::Input ? Z80Pins::Read : Z80Pins::Write);
-                if (kind == CycleKind::Output)
-                {
+                    break;
+                case WriteMemory:
+                    bus_.writeMemory(cycle_.address, cycle_.data);
+                    break;
+                case ReadPort:
+                    pins_.data = cycle_.result = bus_.input(cycle_.address);
+                    pins_.dataValid = true;
+                    break;
+                case WritePort:
+                    bus_.output(cycle_.address, cycle_.data);
+                    break;
+                case Acknowledge:
+                    pins_.data = cycle_.result = bus_.interruptAcknowledge();
+                    pins_.dataValid = true;
+                    break;
+                case DriveData:
                     pins_.data = cycle_.data;
                     pins_.dataValid = true;
+                    break;
+                case NoAction:
+                    break;
                 }
             }
-            if (phase == 3)
-            {
-                if (kind == CycleKind::Input)
-                {
-                    cycle_.result = bus_.input(cycle_.address);
-                    pins_.data = cycle_.result;
-                    pins_.dataValid = true;
-                }
-                else
-                    bus_.output(cycle_.address, cycle_.data);
-            }
-            break;
-        case CycleKind::Interrupt:
-            if (phase < 4)
-                pins_.signals = Z80Pins::M1;
-            if (phase == 2 || phase == 3)
-                pins_.signals |= Z80Pins::IO;
-            if (phase >= 4)
-            {
-                pins_.address = cycle_.refreshAddress;
-                if (phase < 6)
-                    pins_.signals = Z80Pins::Refresh | Z80Pins::Memory;
-                if (phase == 4)
-                {
-                    cycle_.result = bus_.interruptAcknowledge();
-                    pins_.data = cycle_.result;
-                    pins_.dataValid = true;
-                }
-            }
-            break;
-        case CycleKind::Internal:
-        case CycleKind::InternalCycle:
-        case CycleKind::Reti:
-            break;
-        }
-        ++s_.cycles;
-        bus_.clock(pins_);
-        const unsigned waitPhase = kind == CycleKind::Input || kind == CycleKind::Output ? 2 : kind == CycleKind::Interrupt ? 3
-                                                                                                                            : 1;
-        const bool waitable = kind != CycleKind::Internal && kind != CycleKind::InternalCycle && kind != CycleKind::Reti;
-        if (waitable && phase == waitPhase && waitLine_)
-            return false;
-        if (++cycle_.phase == cycle_.length)
+            ++s_.cycles;
+            bus_.clock(pins_);
+            --remaining;
+            // WAIT pode mudar dentro de clock(). A fase de espera não
+            // transfere dados e será repetida no próximo T-state.
+            if (step.wait && waitLine_)
+                return false;
+            cycle_.phase = ++phase;
+            return true;
+        };
+
+        // Em M1 e leituras completas, os sinais de cada fase são constantes.
+        // BUSREQ só é aceito entre ciclos. WAIT ainda pode interromper T2.
+        if (phase == 0 && kind == CycleKind::Fetch && cycle_.length == 4 && remaining >= 4)
         {
-            if (completedCount_ == completed_.size())
-                throw std::logic_error("Z80 micro-operation capacity exceeded.");
-            completed_[completedCount_++] = cycle_;
-            // Em HALT, M1 lê a memória e renova R, mas ignora o opcode e
-            // mantém PC. Os sinais recebidos durante a busca ficam em s_.
-            if (s_.halted && kind == CycleKind::Fetch && completedCount_ == 1)
-            {
-                refresh();
-                s_.q = 0;
-                s_.p = false;
-                active_ = false;
-            }
-            else if (!continueFetch())
-                resume();
+            constexpr auto &fetch = phases[unsigned(CycleKind::Fetch)];
+            if (!clockPhase(fetch[0]) || !clockPhase(fetch[1]) ||
+                !clockPhase(fetch[2]) || !clockPhase(fetch[3]))
+                return false;
         }
+        else if (phase == 0 && kind == CycleKind::Read && cycle_.length == 3 && remaining >= 3)
+        {
+            constexpr auto &read = phases[unsigned(CycleKind::Read)];
+            if (!clockPhase(read[0]) || !clockPhase(read[1]) || !clockPhase(read[2]))
+                return false;
+        }
+        else
+        {
+            // Os ciclos internos longos têm todas as entradas vazias.
+            const auto &sequence = phases[unsigned(kind)];
+            do
+            {
+                if (!clockPhase(sequence[phase & 7]))
+                    return false;
+            } while (remaining && phase != cycle_.length);
+            if (phase != cycle_.length)
+                return false;
+        }
+
+        if (completedCount_ == completed_.size())
+            throw std::logic_error("Z80 micro-operation capacity exceeded.");
+        completed_[completedCount_++] = cycle_;
+        // Em HALT, M1 lê a memória e renova R, mas ignora o opcode e
+        // mantém PC. Os sinais recebidos durante a busca ficam em s_.
+        if (s_.halted && kind == CycleKind::Fetch && completedCount_ == 1)
+        {
+            refresh();
+            s_.q = 0;
+            s_.p = false;
+            active_ = false;
+        }
+        else if (!continueFetch())
+            resume();
         return !active_;
     }
 
@@ -418,8 +616,9 @@ namespace R2SEGA8::Core
 
     std::uint64_t Z80::runCycles(std::uint64_t budget)
     {
-        for (std::uint64_t i = 0; i < budget; ++i)
-            tick();
+        auto remaining = budget;
+        while (remaining)
+            advanceCycle(remaining);
         return budget;
     }
 
