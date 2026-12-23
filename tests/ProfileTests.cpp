@@ -242,8 +242,23 @@ namespace
             refresh();
             check(board->saveState() == before, "GPU switch changed machine state");
         };
+        const auto checkRenderMenu = [&](bool enabled)
+        {
+            const auto *main = ImGui::FindWindowByName("R2SEGA8");
+            ImGui::ActivateItemByID(ImHashStr("Display", 0, ImHashStr("##MenuBar", 0, main->ID)));
+            window.render();
+            const auto *menu = ImGui::FindWindowByName("###Menu_00");
+            check(menu && menu->Active, "Display menu unavailable");
+            ImGui::ActivateItemByID(ImHashStr("Render", 0, menu->ID));
+            window.render();
+            const auto *render = ImGui::FindWindowByName("###Menu_01");
+            check(bool(render && render->Active) == enabled, "Render must open only outside GPU mode");
+            ImGui::ClosePopupToLevel(0, true);
+            window.render();
+        };
         toggle();
         check(board->deferred(), "GPU did not start");
+        checkRenderMenu(false);
         board->runCycles(board->cyclesPerFrame());
         refresh();
         check(board->completedRaster(), "No GPU frame");
@@ -252,6 +267,7 @@ namespace
         toggle();
         check(!board->deferred() && std::string(SDL_GetRendererName(SDL_GetRenderer(mainWindow()))) == "software",
               "Previous renderer not restored");
+        checkRenderMenu(true);
         for (bool game : {false, true})
         {
             option(window, game, game ? "Restore Game Profile" : "Restore Profile");
