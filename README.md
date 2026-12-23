@@ -139,7 +139,8 @@ R2SEGA8 falls back to Software.
 
 **Display > Render with GPU** is off by default. On Windows with Direct3D 12,
 it enables GPU video composition for SG-1000, Master System and Game Gear.
-Turning it off restores the previous renderer without restarting the game.
+**Display > Render** is disabled while GPU composition is active. Turning
+GPU composition off restores the previous renderer and re-enables the menu.
 Scanlines and left cropping work on the GPU for all three systems. Master System
 and Game Gear also support Smooth Dithering and Enable Transparency in Mode 4.
 All five built-in [shader presets](docs/SHADERS.md) run directly on the GPU
