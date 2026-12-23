@@ -28,7 +28,7 @@ namespace R2SEGA8::Window
             ImGui::Separator();
             if (ImGui::MenuItem("VSync", nullptr, &settings.vsync, configurable))
                 context.callbacks.setExecutionSettings(settings);
-            if (ImGui::BeginMenu("Render"))
+            if (ImGui::BeginMenu("Render", !context.render.renderWithGPU))
             {
                 auto &render = context.render;
                 for (int i = 0; i < static_cast<int>(renderBackends.size()); ++i)
