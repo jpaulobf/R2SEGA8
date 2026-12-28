@@ -1,5 +1,4 @@
 #include "RomFile.h"
-#include "SystemType.h"
 #include <fstream>
 #include <algorithm>
 #include <cctype>
@@ -30,14 +29,17 @@ namespace R2SEGA8::Common
         }
 
         // Identifica extensões de ROM aceitas, sem diferenciar maiúsculas de minúsculas.
-        bool isRom(const std::string &name)
+        bool isRom(const std::string &name, SystemType requested)
         {
             const auto dot = name.find_last_of('.');
-            return dot != std::string::npos && systemFromExtension(name.substr(dot)) != SystemType::Unknown;
+            if (dot == std::string::npos)
+                return false;
+            const auto system = systemFromExtension(name.substr(dot));
+            return system != SystemType::Unknown && (requested == SystemType::Unknown || system == requested);
         }
     }
 
-    std::vector<std::uint8_t> readRomFile(const std::filesystem::path &path, std::string *romName)
+    std::vector<std::uint8_t> readRomFile(const std::filesystem::path &path, std::string *romName, SystemType zipSystem)
     {
         std::error_code error;
         if (!std::filesystem::is_regular_file(path, error) || error)
@@ -64,8 +66,10 @@ namespace R2SEGA8::Common
         {
             std::vector<std::uint8_t> rom;
             std::string name;
-            if (!extractRomFromZip(bytes, rom, name))
-                throw std::runtime_error("Invalid, unsupported or oversized ZIP archive.");
+            if (!extractRomFromZip(bytes, rom, name, zipSystem))
+                throw std::runtime_error(zipSystem == SystemType::Unknown
+                                             ? "Invalid, unsupported or oversized ZIP archive."
+                                             : "ZIP invalido ou sem ROM compativel com o console escolhido.");
             if (romName)
                 *romName = std::move(name);
             return rom;
@@ -79,7 +83,7 @@ namespace R2SEGA8::Common
         return bytes;
     }
 
-    bool extractRomFromZip(const std::vector<uint8_t> &zip, std::vector<uint8_t> &rom, std::string &romName)
+    bool extractRomFromZip(const std::vector<uint8_t> &zip, std::vector<uint8_t> &rom, std::string &romName, SystemType zipSystem)
     {
         // O diretório central fornece os metadados, inclusive quando há descritor de dados.
         if (zip.size() < 22 || zip.size() > MaxZipFileSize)
@@ -118,7 +122,7 @@ namespace R2SEGA8::Common
             if (length > end - p || u16(zip, p + 34) != 0)
                 return false;
             const std::string name(reinterpret_cast<const char *>(zip.data() + p + 46), nameLen);
-            if (!found && isRom(name))
+            if (!found && isRom(name, zipSystem))
             {
                 // Aceita dados armazenados ou DEFLATE bruto e rejeita flags não suportadas.
                 if ((flags & ~uint16_t(0x080e)) || (method != 0 && method != 8) ||
