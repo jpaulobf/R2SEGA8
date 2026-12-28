@@ -184,6 +184,7 @@ The application is generated in `bin/` (or `bin/Debug/`). See the
 
 ## Documentation
 
+- [Offline ROM tester](docs/RomTester.md)
 - [Architecture and development roadmap](docs/Architecture.md)
 - [Z80 implementation and validation](docs/Z80.md)
 - [Initial TMS9918 video and demo ROM](docs/TMS9918.md)
