@@ -51,14 +51,29 @@ namespace R2SEGA8::Core
         profile_ = profile;
         if (profile_ == CartridgeProfile::Automatic)
         {
+            // Calcula o CRC apenas uma vez para os tamanhos presentes no catálogo.
+            const auto size = rom_.size();
+            const auto crc = (size == 0x8000 || size == 0x20000 || size == 0x40000 || size == 0x80000)
+                                 ? crc32(rom_)
+                                 : 0u;
+            // Sonic's Edusoft (Proto) mede o intervalo entre dois VBlanks antes de programar o VDP.
+            needsInitialVBlank_ = size == 0x40000 && crc == 0xd9096263u;
+            // Excellent Dizzy Collection (Proto) e Fantastic Dizzy (Europa e EUA/Europa)
+            // programam as tabelas do modo 4 sem as máscaras de endereço do SMS1.
+            prefersSms2_ = size == 0x40000 && (crc == 0x8813514bu || crc == 0xb9664ae1u || crc == 0xc888222bu);
             // MAME hash/sg1000.xml: The Castle (Japan), MPR-10159, 32 KiB + 8 KiB de RAM.
-            if (rom_.size() == 0x8000 && crc32(rom_) == 0x092f29d6u)
+            if (size == 0x8000 && crc == 0x092f29d6u)
                 profile_ = CartridgeProfile::CastleRAM;
             // MAME hash/gamegear.xml, chasehq (USA). O pino de modo SMS não consta no cabeçalho Sega.
-            else if (rom_.size() == 0x20000 && crc32(rom_) == 0xc8381defu)
+            else if (size == 0x20000 && crc == 0xc8381defu)
                 profile_ = CartridgeProfile::GameGearSMS;
-            // The Majors - Pro Baseball (USA), Game Gear.
-            else if (rom_.size() == 0x40000 && crc32(rom_) == 0x36ebcd6du)
+            // Street Hero (USA, Proto 1) troca bancos em $4000/$8000 sem cabeçalho Codemasters.
+            else if (size == 0x80000 && crc == 0x9fa727a0u)
+                profile_ = CartridgeProfile::Codemasters;
+            else if ((size == 0x40000 && (crc == 0x36ebcd6du ||   // The Majors - Pro Baseball (USA)
+                                          crc == 0x3d8d0dd6u ||   // World Series Baseball (USA)
+                                          crc == 0xbb38cfd7u)) || // World Series Baseball (USA, Rev 1)
+                     (size == 0x80000 && crc == 0x578a8a38u))     // World Series Baseball '95 (USA)
                 profile_ = CartridgeProfile::Eeprom93C46;
             else
                 profile_ = hasCodemastersHeader(rom_) ? CartridgeProfile::Codemasters : CartridgeProfile::PlainROM;

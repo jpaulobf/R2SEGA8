@@ -39,6 +39,8 @@ namespace R2SEGA8::Core
 
         // Retorna o perfil resolvido; Automatic nunca permanece após o carregamento.
         CartridgeProfile profile() const { return profile_; }
+        bool needsInitialVBlank() const { return needsInitialVBlank_; }
+        bool prefersSms2() const { return prefersSms2_; }
         bool hasEeprom() const { return profile_ == CartridgeProfile::Eeprom93C46; }
         static constexpr std::size_t EepromSize = 128;
 
@@ -77,5 +79,7 @@ namespace R2SEGA8::Core
         std::optional<SegaHeader> header_;
         Common::SystemType suggested_ = Common::SystemType::Unknown;
         bool conflicting_ = false;
+        bool prefersSms2_ = false;
+        bool needsInitialVBlank_ = false;
     };
 }
