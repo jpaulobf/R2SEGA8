@@ -853,6 +853,40 @@ namespace
         }
     }
 
+    void sms2TableAddresses()
+    {
+        auto instance = std::make_unique<SegaVDP>(SegaVDP::Model::MasterSystem2, true);
+        auto &vdp = *instance;
+        check(vdp.linesPerFrame() == SegaVDP::PalLinesPerFrame, "SMS2 must preserve PAL timing");
+        reg(vdp, 0, 4);
+        reg(vdp, 1, 0x40);
+        reg(vdp, 2, 0x0e);
+        reg(vdp, 3, 0);
+        reg(vdp, 4, 0);
+        write(vdp, 0x3c00, 1, {0, 1});
+        write(vdp, 0x2000, 1, {0x80, 0, 0x80, 0});
+        write(vdp, 5, 3, {0x3f});
+        vdp.runMasterTicks(vdp.linesPerFrame() * SegaVDP::DotsPerLine * 2);
+        pixel(vdp, 0, 128, 255, 255, 255);
+
+        // A tabela estendida começa em $3700. A última linha usa a linha 27 do mapa.
+        vdp.deferComposition(true);
+        reg(vdp, 0, 0x06); // Mantém a primeira coluna visível para verificar o pixel x=0.
+        reg(vdp, 1, 0x30); // Desliga a imagem durante a carga direta da VRAM.
+        write(vdp, 0x3700, 1, {0, 1});
+        write(vdp, 0x3dc0, 1, {0, 1});
+        write(vdp, 0x201c, 1, {0x80, 0, 0x80, 0});
+        constexpr unsigned ticks = SegaVDP::DotsPerLine * 2;
+        reg(vdp, 1, 0x70);
+        vdp.runMasterTicks(258 * ticks);
+        check(vdp.verticalCounter() == 2, "PAL 224-line counter must wrap through 02");
+        vdp.runMasterTicks(ticks);
+        check(vdp.verticalCounter() == 0xca, "PAL 224-line counter must jump to CA");
+        check(vdp.frame().height == 224 && !vdp.completedRaster(), "SMS2 must present all 224 lines on CPU");
+        pixel(vdp, 0, 0, 255, 255, 255);
+        pixel(vdp, 0, 223, 255, 255, 255);
+    }
+
     void sms1TableMasks()
     {
         // R2 bit 0 controla o espelhamento das linhas 16–27 do mapa.
@@ -1044,6 +1078,20 @@ namespace
         check(vdp.readStatus() & 0x40, "Overflow is signalled in HBlank for the selected next line");
         vdp.runMasterTicks(2);
         check(!(vdp.readStatus() & 0x40), "Reading status clears overflow until the next event");
+    }
+
+    void gameGearInitialLineInterrupt()
+    {
+        auto gg = std::make_unique<SegaVDP>(SegaVDP::Model::GameGear);
+        constexpr unsigned lineTicks = SegaVDP::DotsPerLine * 2;
+        gg->runMasterTicks(SegaVDP::MasterTicksPerFrame + 100 * lineTicks);
+        gg->readStatus();
+        reg(*gg, 0, 0x36);
+        gg->runMasterTicks(4 * lineTicks);
+        check(!gg->interrupt(), "Game Gear must not trigger H-INT before the first R10 write");
+        reg(*gg, 10, 0);
+        gg->runMasterTicks(SegaVDP::MasterTicksPerFrame - 104 * lineTicks);
+        check(gg->interrupt(), "Game Gear must honor R10 after the next VBlank reload");
     }
 
     void lineInterrupts()
@@ -1490,9 +1538,11 @@ int main()
         midLinePaletteAndMasks(false);
         midLinePaletteAndMasks(true);
         sms1TableMasks();
+        sms2TableAddresses();
         spriteSelectionPipeline();
         spriteOverflowTiming();
         spriteFetchReplay();
+        gameGearInitialLineInterrupt();
         lineInterrupts();
         horizontalTiming();
         horizontalCounterSequence();

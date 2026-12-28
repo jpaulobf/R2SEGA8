@@ -59,8 +59,16 @@ int main()
         board->loadState(parallel);
         check((board->input(1) & 0x23) == 0x22 && board->input(2) == 0x9c,
               "Rewind must restore EXT data and direction");
+        check(board->input(5) == 0, "Serial control must start disabled");
         board->output(0x05, 0x38);
-        check((board->input(0xa505) & 7) == 0, "Disconnected serial port must report idle status");
+        check((board->input(0xa505) & 0x11) == 0x10, "Pac-Attack must see transmit enabled and ready");
+        const auto serial = board->saveRewindState();
+        board->output(0xff05, 0xff);
+        check(board->input(5) == 0xf8, "Serial status bits must remain idle");
+        board->loadState(serial);
+        check(board->input(5) == 0x38, "Rewind must restore serial control");
+        board->output(5, 0);
+        check(board->input(5) == 0, "Serial control must be clearable");
         board->setInput({mask(Button::Up) | mask(Button::A) | mask(Button::Start), mask(Button::Down) | mask(Button::Start)});
         check(board->input(0x1200) == 0x5f && board->input(0xdc) == 0xee && board->input(0xdd) == 0xff,
               "Built-in controls are active-low and do not expose player two as an external connector");

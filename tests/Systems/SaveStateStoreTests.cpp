@@ -91,14 +91,19 @@ namespace
         check(receive(8) == 0xb5 && receive(16) == 0xffff, "EEPROM sequential read must wrap");
         board->loadState(saved);
         check(receive(8) == 0xb5, "Save state must resume the serial transfer");
-        auto legacyState = saved;
-        legacyState[4] = 4;
-        legacyState.resize(legacyState.size() - 10); // Remove EXT e o checksum da versão 6.
-        const auto checksum = Common::fnv1a64(legacyState);
-        for (unsigned i = 0; i < 8; ++i)
-            legacyState.push_back(static_cast<std::uint8_t>(checksum >> (8 * i)));
-        board->loadState(legacyState);
-        check(receive(8) == 0xb5, "Version 4 must preserve the EEPROM transfer");
+        for (const auto version : {4, 6})
+        {
+            auto legacyState = saved;
+            legacyState[4] = version;
+            // Remove o checksum e os registradores EXT ausentes na versão testada.
+            legacyState.resize(legacyState.size() - 8 - (version == 4 ? 3 : 1));
+            const auto checksum = Common::fnv1a64(legacyState);
+            for (unsigned i = 0; i < 8; ++i)
+                legacyState.push_back(static_cast<std::uint8_t>(checksum >> (8 * i)));
+            board->output(5, 0x38);
+            board->loadState(legacyState);
+            check(board->input(5) == 0 && receive(8) == 0xb5, "Legacy states must preserve the EEPROM transfer");
+        }
         board->loadState(rewind);
         check(receive(8) == 0xb5, "Rewind must resume the serial transfer");
         store.flushSram(*board);

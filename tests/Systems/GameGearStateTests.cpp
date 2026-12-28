@@ -219,10 +219,17 @@ int main()
         const auto frame = restored->videoFrame();
         check(frame.rgba[0] == 238 && frame.rgba[1] == 255 && frame.rgba[2] == 68,
               "Pending palette latch must be restored");
-        // A versão 2 terminava antes dos dois registradores EXT e do checksum.
+        // A versão 5 guardava apenas os dois registradores paralelos. A versão 2 não guardava nenhum.
+        auto parallelOnly = saved;
+        parallelOnly[4] = 5;
+        parallelOnly.erase(parallelOnly.end() - 9);
+        rewriteChecksum(parallelOnly);
+        restored->output(5, 0x38);
+        restored->loadState(parallelOnly);
+        check(restored->input(5) == 0, "Version 5 states must reset serial control");
         auto legacy = saved;
         legacy[4] = 2;
-        legacy.erase(legacy.end() - 10, legacy.end() - 8);
+        legacy.erase(legacy.end() - 11, legacy.end() - 8);
         rewriteChecksum(legacy);
         restored->output(2, 0);
         restored->output(1, 0);
