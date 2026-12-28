@@ -7,13 +7,13 @@
 
 namespace R2SEGA8::Core
 {
-    static constexpr std::uint32_t MasterSystemStateVersion = 5;
+    static constexpr std::uint32_t stateVersion(bool sms2) { return sms2 ? 6 : 5; }
 
     std::vector<std::uint8_t> MasterSystem::captureState(bool rewind) const
     {
         std::vector<std::uint8_t> data;
         StateArchive ar(data);
-        std::uint32_t magic = 0x31534d53, version = MasterSystemStateVersion;
+        std::uint32_t magic = 0x31534d53, version = stateVersion(cartridge_.prefersSms2());
         bool pal = pal_, hasCartRam = !cartridge_.ram().empty();
         std::uint64_t hash = Common::fnv1a64(cartridge_.rom()), size = cartridge_.rom().size();
         auto cpuState = cpu().snapshot();
@@ -26,7 +26,7 @@ namespace R2SEGA8::Core
         auto frame = controls_.frame();
         ar(magic, version, pal, hash, size, hasCartRam);
         cpuState.stateArchive(ar);
-        video->stateArchive(ar);
+        video->stateArchive(ar, cartridge_.prefersSms2());
         audio.stateArchive(ar);
         ar(ram, cartRam, mapping.banks, mapping.control, buttons, frame);
         if (cartridge_.hasEeprom())
@@ -53,7 +53,7 @@ namespace R2SEGA8::Core
         bool pal = false, hasCartRam = false;
         std::uint64_t hash = 0, size = 0;
         ar(magic, version, pal, hash, size, hasCartRam);
-        if (magic != 0x31534d53 || version != MasterSystemStateVersion || pal != pal_ ||
+        if (magic != 0x31534d53 || version != stateVersion(cartridge_.prefersSms2()) || pal != pal_ ||
             hash != Common::fnv1a64(cartridge_.rom()) || size != cartridge_.rom().size())
             throw std::runtime_error("Save state is incompatible with this system, ROM or console profile.");
         auto cpuState = cpu().snapshot();
@@ -65,7 +65,7 @@ namespace R2SEGA8::Core
         Common::InputState buttons{};
         std::uint64_t frame = 0;
         cpuState.stateArchive(ar);
-        video->stateArchive(ar);
+        video->stateArchive(ar, cartridge_.prefersSms2());
         audio.stateArchive(ar);
         ar(ram, cartRam, mapping.banks, mapping.control, buttons, frame);
         if (cartridge_.hasEeprom())
@@ -90,7 +90,8 @@ namespace R2SEGA8::Core
     }
 
     MasterSystem::MasterSystem(Core::Cartridge cartridge, bool pal)
-        : Board(Common::SystemType::MasterSystem, std::move(cartridge), 8 * 1024), pal_(pal), mapper_(cartridge_), vdp_(pal),
+        : Board(Common::SystemType::MasterSystem, std::move(cartridge), 8 * 1024), pal_(pal), mapper_(cartridge_),
+          vdp_(cartridge_.prefersSms2() ? SegaVDP::Model::MasterSystem2 : SegaVDP::Model::MasterSystem, pal),
           psg_(pal ? 3546893 : 3579545, SN76489::DefaultSampleRate, SN76489::Variant::Sega)
     {
         // A execução começa direto no cartucho, sem a BIOS. Alguns jogos fazem
@@ -106,6 +107,12 @@ namespace R2SEGA8::Core
         vdp_.writeControl(0x83);
         vdp_.writeControl(0xff);
         vdp_.writeControl(0x84);
+        // Sem BIOS, habilita a interrupção de quadro para cartuchos que já a esperam no boot.
+        if (cartridge_.needsInitialVBlank())
+        {
+            vdp_.writeControl(0x20);
+            vdp_.writeControl(0x81);
+        }
     }
 
     std::uint8_t MasterSystem::readMemory(std::uint16_t address) const

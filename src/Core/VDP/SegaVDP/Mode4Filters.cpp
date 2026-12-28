@@ -49,7 +49,7 @@ namespace R2SEGA8::Core
         const auto scan = [&](bool spritePlane, bool mesh, auto colorAt, auto blend)
         {
             constexpr unsigned rows = 2;
-            for (unsigned y = 0; y + rows <= Height; ++y)
+            for (unsigned y = 0; y + rows <= outputHeight(); ++y)
             {
                 for (unsigned x = 0; x + 4 <= Width;)
                 {

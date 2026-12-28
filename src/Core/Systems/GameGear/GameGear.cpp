@@ -31,8 +31,8 @@ namespace R2SEGA8::Core
             ar(mapping.serial);
         if (!smsMode_)
         {
-            auto dataPort = parallelData_, direction = parallelDirection_;
-            ar(dataPort, direction);
+            auto dataPort = parallelData_, direction = parallelDirection_, serial = serialControl_;
+            ar(dataPort, direction, serial);
         }
         auto checksum = Common::fnv1a64(data);
         ar(checksum);
@@ -54,9 +54,10 @@ namespace R2SEGA8::Core
         std::uint64_t hash = 0, size = 0;
         bool hasCartRam = false;
         ar(magic, version, hash, size, hasCartRam);
-        // Estados anteriores às portas paralelas usam os valores de inicialização.
-        const bool legacy = !smsMode_ && version == (cartridge_.hasEeprom() ? 4u : 2u);
-        if (magic != 0x31534747 || (!legacy && version != stateVersion()) || hash != Common::fnv1a64(cartridge_.rom()) ||
+        // As versões 2/4 não tinham portas EXT e 5/6 só guardavam a porta paralela.
+        const bool noExt = !smsMode_ && version == (cartridge_.hasEeprom() ? 4u : 2u);
+        const bool parallelOnly = !smsMode_ && version == (cartridge_.hasEeprom() ? 6u : 5u);
+        if (magic != 0x31534747 || (!noExt && !parallelOnly && version != stateVersion()) || hash != Common::fnv1a64(cartridge_.rom()) ||
             size != cartridge_.rom().size())
             throw std::runtime_error("Save state is incompatible with this system or ROM.");
         auto cpuState = cpu().snapshot();
@@ -73,9 +74,13 @@ namespace R2SEGA8::Core
         ar(ram, cartRam, mapping.banks, mapping.control, buttons, frame);
         if (cartridge_.hasEeprom())
             ar(mapping.serial);
-        std::uint8_t dataPort = 0xff, direction = 0xff;
-        if (!smsMode_ && !legacy)
+        std::uint8_t dataPort = 0xff, direction = 0xff, serial = 0;
+        if (!smsMode_ && !noExt)
+        {
             ar(dataPort, direction);
+            if (!parallelOnly)
+                ar(serial);
+        }
         ar.finish();
         if (!hasCartRam && (cartridge_.hasEeprom() || mapper_.ramEnabled(mapping)))
             throw std::runtime_error("Invalid save state cartridge RAM.");
@@ -90,6 +95,7 @@ namespace R2SEGA8::Core
         mapper_.setState(mapping);
         parallelData_ = dataPort;
         parallelDirection_ = direction;
+        serialControl_ = serial & 0xf8;
         controls_.setInput(buttons, frame);
     }
 
@@ -142,9 +148,9 @@ namespace R2SEGA8::Core
             return static_cast<std::uint8_t>(parallelData_ | (parallelDirection_ & 0x7f));
         if (!smsMode_ && (port & 0xff) == 0x02)
             return parallelDirection_;
-        // Sem cabo, a interface serial fica ociosa, sem dados pendentes nem erro.
+        // Sem cabo, os bits de estado 0-2 ficam ociosos. Pac-Attack consulta o bit 4.
         if ((port & 0xff) == 0x05)
-            return 0;
+            return serialControl_;
         // O controle integrado ocupa as seis linhas inferiores; o conector externo não é emulado.
         if ((port & 0xc0) == 0xc0)
             return (port & 1) ? 0xff : static_cast<std::uint8_t>(controls_.joypad().readEven() | 0xc0);
@@ -168,6 +174,11 @@ namespace R2SEGA8::Core
         if (!smsMode_ && (port & 0xff) == 0x02)
         {
             parallelDirection_ = value;
+            return;
+        }
+        if (!smsMode_ && (port & 0xff) == 0x05)
+        {
+            serialControl_ = value & 0xf8;
             return;
         }
         // A porta estéreo seleciona os canais do PSG enviados a cada lado.
