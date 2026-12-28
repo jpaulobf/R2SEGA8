@@ -37,6 +37,8 @@
 
 namespace R2SEGA8::Window
 {
+    static constexpr char emuName[] = "R2SEGA8 v." R2_APP_VERSION;
+
     // Mantém o estado da interface e a posse dos recursos SDL3 e ImGui.
     struct Window::Impl
     {
