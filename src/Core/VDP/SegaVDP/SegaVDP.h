@@ -8,7 +8,7 @@
 
 namespace R2SEGA8::Core
 {
-    // Graphics I/II e Mode 4, incluindo 224 linhas no Game Gear.
+    // Graphics I/II e Mode 4, incluindo 224 linhas no Game Gear e Master System II.
     class SegaVDP
     {
     public:
@@ -16,6 +16,8 @@ namespace R2SEGA8::Core
         static constexpr unsigned DotsPerLine = 342, LinesPerFrame = 262, PalLinesPerFrame = 313;
         static constexpr unsigned MasterTicksPerFrame = DotsPerLine * 2 * LinesPerFrame;
         static constexpr unsigned FrameBytes = Width * Height * 4;
+        static constexpr unsigned MaxHeight = 224;
+        using Image = std::array<std::uint8_t, Width * MaxHeight * 4>;
         struct TileFetch
         {
             std::uint16_t entry = 0, pattern = 0;
@@ -85,7 +87,7 @@ namespace R2SEGA8::Core
             bool selectedSpriteOverflow = false, spriteSelectionValid = false;
             std::array<SpriteLine, 64> sprites{};
             unsigned spriteCount = 0, hardwareSpriteCount = 0;
-            std::array<std::array<std::uint8_t, FrameBytes>, 2> images{};
+            std::array<Image, 2> images{};
             std::array<std::uint8_t, 64> gameGearCram{};
             std::uint8_t gameGearCramLatch = 0;
             std::uint8_t blankStart = Height;
@@ -93,16 +95,19 @@ namespace R2SEGA8::Core
             std::uint8_t phaserPulse = 0, phaserLatch = 0;
             bool phaserLatchPending = false;
             template <class Archive>
-            void stateArchiveCommon(Archive &ar)
+            void stateArchiveCommon(Archive &ar, bool sms2 = false)
             {
                 chip.stateArchive(ar);
                 ar(selectedSprites, selectedSpriteCount, selectedSpriteOverflow, spriteSelectionValid,
-                   sprites, spriteCount, hardwareSpriteCount, images);
+                   sprites, spriteCount, hardwareSpriteCount);
+                // Preserva o formato de 192 linhas dos estados SMS1 e Game Gear.
+                for (auto &image : images)
+                    ar.bytePrefix(image, sms2 ? image.size() : FrameBytes);
             }
             template <class Archive>
-            void stateArchive(Archive &ar)
+            void stateArchive(Archive &ar, bool sms2 = false)
             {
-                stateArchiveCommon(ar);
+                stateArchiveCommon(ar, sms2);
                 ar(blankStart, refreshCollisionPending, phaserPulse, phaserLatch, phaserLatchPending);
             }
             // O Game Gear acrescenta apenas a CRAM e seu latch ao bloco comum.
@@ -119,12 +124,20 @@ namespace R2SEGA8::Core
         enum class Model
         {
             MasterSystem,
+            MasterSystem2,
             GameGear,
             GameGearSMS // VDP do portátil com paleta e área visível do Master System.
         };
 
-        // Inicializa o modelo indicado com temporização NTSC.
-        explicit SegaVDP(Model model) : model_(model) { rebuildVideoTables(); }
+        // Inicializa o modelo indicado com temporização NTSC ou PAL.
+        explicit SegaVDP(Model model, bool pal = false) : pal_(pal), model_(model)
+        {
+            // No Game Gear sem BIOS, R10 e o contador começam em $FF.
+            // Rise of the Robots habilita H-INT antes da primeira escrita em R10.
+            if (model == Model::GameGear)
+                state_.lineCounter = state_.registers[10] = 0xff;
+            rebuildVideoTables();
+        }
 
         // Retorna o total de linhas do quadro no perfil de temporização atual.
         unsigned linesPerFrame() const { return pal_ ? PalLinesPerFrame : LinesPerFrame; }
@@ -148,7 +161,7 @@ namespace R2SEGA8::Core
         {
             // A mudança ocorre no apagamento horizontal, antes do próximo pixel visível.
             const unsigned line = (state_.line + (state_.dot >= HBlankEventDot - 1 ? 1 : 0)) % linesPerFrame();
-            return static_cast<std::uint8_t>(pal_ ? (line <= 0xf2 ? line : line - 57)
+            return static_cast<std::uint8_t>(pal_ ? (line <= (activeLines_ == 224 ? 0x102 : 0xf2) ? line : line - 57)
                                                   : (line <= (activeLines_ == 224 ? 0xea : 0xda) ? line : line - 6));
         }
 
@@ -268,13 +281,13 @@ namespace R2SEGA8::Core
         unsigned spriteCount_ = 0, hardwareSpriteCount_ = 0;
         // Derivados dos sprites da linha; restaurados a partir do snapshot sem alterar seu formato.
         std::array<std::uint8_t, Width> spritePixels_{}, spriteOverlaps_{};
-        using Image = std::array<std::uint8_t, FrameBytes>;
+        unsigned outputHeight() const { return model_ == Model::MasterSystem2 ? activeLines_ : Height; }
         mutable std::array<Image, 2> images_{};
         std::unique_ptr<std::array<VideoRaster, 2>> deferred_;
         std::array<bool, 2> recorded_{};
         bool recording_ = false, skipRaster_ = false;
         std::array<std::uint16_t, 48> rasterColors_{};
-        unsigned rasterY() const { return state_.line - (activeLines_ - Height) / 2; }
+        unsigned rasterY() const { return state_.line - (activeLines_ - outputHeight()) / 2; }
         unsigned rasterFlags() const { return VideoRaster::Sega | (model_ == Model::GameGear ? VideoRaster::LCD : 0); }
         // Uma linha temporária preserva o restante da imagem anterior em snapshots parciais.
         std::array<std::uint32_t, Width> rasterLine_{};
@@ -296,14 +309,14 @@ namespace R2SEGA8::Core
         };
         struct FilterFrame
         {
-            std::array<Sample, Width * Height> samples{};
-            std::array<unsigned, Height> scroll{};
+            std::array<Sample, Width * MaxHeight> samples{};
+            std::array<unsigned, MaxHeight> scroll{};
         };
         struct Filters
         {
             std::array<FilterFrame, 2> frames{};
             Image output{};
-            std::array<std::uint32_t, Width * Height> smoothed{};
+            std::array<std::uint32_t, Width * MaxHeight> smoothed{};
             bool dithering = false, transparency = false, cached = false;
         };
         std::unique_ptr<Filters> filters_;

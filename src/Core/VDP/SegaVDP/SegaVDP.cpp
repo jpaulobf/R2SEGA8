@@ -131,10 +131,10 @@ namespace R2SEGA8::Core
     void SegaVDP::updateTableMasks()
     {
         const auto &r = state_.registers;
-        const bool gg = model_ != Model::MasterSystem;
+        const bool sms1 = model_ == Model::MasterSystem;
         // Cada linha decodificada corresponde a quatro bytes da VRAM.
-        lowPlaneMask_ = (gg ? 0x3fff : 0x003f | (r[3] << 6)) >> 2;
-        highPlaneMask_ = (gg ? 0x3fff : 0x07ff | ((r[4] & 7) << 11)) >> 2;
+        lowPlaneMask_ = (!sms1 ? 0x3fff : 0x003f | (r[3] << 6)) >> 2;
+        highPlaneMask_ = (!sms1 ? 0x3fff : 0x07ff | ((r[4] & 7) << 11)) >> 2;
     }
 
     void SegaVDP::updateDisplayMode()
@@ -142,7 +142,8 @@ namespace R2SEGA8::Core
         const bool mode4 = (state_.registers[0] & 4) != 0;
         const bool legacy = legacyGraphics();
         // M4 + M2 + M1, com M3 desligado. O LCD continua exibindo 160 x 144.
-        const bool extended = model_ == Model::GameGear && (state_.registers[0] & 6) == 6 &&
+        const bool extended = (model_ == Model::GameGear || model_ == Model::MasterSystem2) &&
+                              (state_.registers[0] & 6) == 6 &&
                               (state_.registers[1] & 0x18) == 0x10;
         const unsigned lines = extended ? 224 : Height;
         if (recording_ && lines != activeLines_)
@@ -699,9 +700,9 @@ namespace R2SEGA8::Core
     template <bool Deferred>
     void SegaVDP::drawPixel()
     {
-        // Conserva o buffer de 192 linhas centralizado. As margens ainda participam do raster.
+        // Apenas o Game Gear recorta o modo estendido para a janela central.
         const unsigned x = state_.dot, y = rasterY();
-        if (y >= Height)
+        if (y >= outputHeight())
             return;
         const bool phaser = phaserX_ >= 0 && phaserY_ >= 0;
         const bool visible = x >= firstVisibleDot_;
@@ -868,7 +869,8 @@ namespace R2SEGA8::Core
                     state_.horizontalScroll = state_.registers[8];
                 if (state_.line == 0)
                 {
-                    recording_ = Deferred && !skipRaster_;
+                    // O raster da GPU tem 192 linhas. Com 224 linhas a CPU compõe o quadro inteiro.
+                    recording_ = Deferred && !skipRaster_ && outputHeight() == Height;
                     state_.verticalScroll = state_.registers[9];
                 }
                 prepareBackgroundLine();
@@ -1003,7 +1005,7 @@ namespace R2SEGA8::Core
         if (model_ == Model::GameGear)
             return {pixels + (VideoRaster::LcdY * Width + VideoRaster::LcdX) * 4,
                     VideoRaster::LcdWidth, VideoRaster::LcdHeight, Width * 4, state_.completedFrames};
-        return {pixels, Width, Height, Width * 4, state_.completedFrames};
+        return {pixels, Width, outputHeight(), Width * 4, state_.completedFrames};
     }
 
     void SegaVDP::incrementAddress()
