@@ -33,6 +33,14 @@ namespace R2SEGA8::Core
         template <class... T>
         void operator()(T &...values) { (value(values), ...); }
 
+        template <std::size_t N>
+        void bytePrefix(std::array<std::uint8_t, N> &data, std::size_t count)
+        {
+            if (count > N)
+                throw std::runtime_error("Invalid save state block size.");
+            bytes(data.data(), count);
+        }
+
     private:
         std::vector<std::uint8_t> *output_ = nullptr;
         const std::vector<std::uint8_t> *input_ = nullptr;
