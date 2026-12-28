@@ -385,6 +385,8 @@ int R2SEGA8::Systems::Engine::run()
             if (board && board->type() == R2SEGA8::Common::SystemType::GameGear &&
                 board->cartridge().profile() != R2SEGA8::Core::CartridgeProfile::GameGearSMS)
                 return {160, 144};
+            if (board && board->type() == R2SEGA8::Common::SystemType::MasterSystem && board->cartridge().prefersSms2())
+                return {256, board->videoFrame().height};
             return {256, 192};
         };
         // A Engine conecta o mapeamento confirmado à entrada do sistema emulado.
