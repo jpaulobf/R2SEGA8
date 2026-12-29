@@ -150,11 +150,11 @@ namespace
             window.render();
             const auto bounds = videoBounds(8, 8);
             const float availableHeight = size.y - ImGui::GetFrameHeight();
-            const float scale = std::floor(std::min(size.x / 256.0f, availableHeight / 192.0f));
+            const float scale = std::min(size.x / 256.0f, availableHeight / 192.0f);
             if (std::abs(bounds.GetWidth() - 256 * scale) > 1 || std::abs(bounds.GetHeight() - 192 * scale) > 1 ||
                 std::abs(bounds.Min.x - (size.x - bounds.GetWidth()) * 0.5f) > 1 ||
                 std::abs(bounds.Min.y - (ImGui::GetFrameHeight() + (availableHeight - bounds.GetHeight()) * 0.5f)) > 1)
-                throw std::runtime_error("Maximized video must use the largest centered integer scale");
+                throw std::runtime_error("Maximized video must use centered fractional scaling by default");
         }
         maximized.type = SDL_EVENT_WINDOW_RESTORED;
         SDL_PushEvent(&maximized);
@@ -233,8 +233,7 @@ namespace
             throw std::runtime_error("Ctrl+F must enter fullscreen");
         const auto bounds = videoBounds(8, 8);
         const auto *viewport = ImGui::GetMainViewport();
-        const float fit = std::min(viewport->Size.x / 256.0f, viewport->Size.y / 192.0f);
-        const float scale = fit >= 1 ? std::floor(fit) : fit;
+        const float scale = std::min(viewport->Size.x / 256.0f, viewport->Size.y / 192.0f);
         if (std::abs(bounds.GetWidth() - 256 * scale) > 1 || std::abs(bounds.GetHeight() - 192 * scale) > 1)
             throw std::runtime_error("Ctrl+F must preserve the video aspect ratio");
         shortcut.key.repeat = true;
@@ -264,7 +263,8 @@ namespace
                 throw std::runtime_error("Fullscreen must hide the menu bar");
             const auto bounds = videoBounds(8, 8);
             const auto *viewport = ImGui::GetMainViewport();
-            const float scale = std::min(viewport->Size.x / 256.0f, viewport->Size.y / 192.0f);
+            const float fit = std::min(viewport->Size.x / 256.0f, viewport->Size.y / 192.0f);
+            const float scale = fit >= 1 ? std::floor(fit) : fit;
             const float width = stretched ? viewport->Size.x : 256 * scale;
             const float height = stretched ? viewport->Size.y : 192 * scale;
             if (std::abs(bounds.GetWidth() - width) > 1 || std::abs(bounds.GetHeight() - height) > 1 ||
@@ -872,7 +872,7 @@ int main()
             window.render();
             const auto croppedBounds = videoBounds(8, 4);
             const auto *viewport = ImGui::GetMainViewport();
-            const float croppedScale = std::floor(std::min(viewport->Size.x / 248.0f, viewport->Size.y / 192.0f));
+            const float croppedScale = std::min(viewport->Size.x / 248.0f, viewport->Size.y / 192.0f);
             if (std::abs(croppedBounds.GetWidth() - 248 * croppedScale) > 1 ||
                 std::abs(croppedBounds.Min.x - (viewport->Pos.x + (viewport->Size.x - croppedBounds.GetWidth()) / 2)) > 1 ||
                 std::abs(croppedBounds.Min.y - (viewport->Pos.y + (viewport->Size.y - croppedBounds.GetHeight()) / 2)) > 1)

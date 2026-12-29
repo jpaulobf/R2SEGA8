@@ -15,7 +15,7 @@ namespace R2SEGA8::Common
     {
         ConsoleProfile consoleProfile = ConsoleProfile::Auto;
         bool vsync = true;
-        bool integerScaling = true;
+        bool integerScaling = false;
         bool bilinearFilterEnabled = false;
         bool pixelArtEnabled = true;
         bool smoothDithering = false;
