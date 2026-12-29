@@ -98,7 +98,7 @@ If a save has an unexpected size, loading stops to protect the file.
 ## Display
 
 Starts at **3X**. Choose **1X–5X** in **Display**, or press **Ctrl+1–5**.
-**Display > Integer Scaling** is enabled by default. It keeps each game pixel
+**Display > Integer Scaling** is off by default. Enable it to keep each game pixel
 the same size when the window is maximized or in aspect-ratio fullscreen.
 Turn it off to fill more of the available area with fractional scaling.
 **Fullscreen Stretched** always fills the screen.
