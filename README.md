@@ -23,10 +23,10 @@ Use `.sg` for SG-1000, `.sms` for Master System and `.gg` for Game Gear. You can
 | Turbo 1 / 2 | U / I | C / V |
 | Pause / Hold (SG-1000 and Master System) | Enter | 1 |
 
-To use a gamepad, open **Input > Player Controller**, select your player and choose **Joystick**.
-To change the keys, open **Input > Configure Keyboard**.
+To use a gamepad, open **Options > Input > Player Controller**, select your player and choose **Joystick**.
+To change the keys, open **Options > Input > Configure Keyboard**.
 
-For Master System light-gun games, turn on **Input > Enable Light Phaser**. Aim with the mouse and left-click to fire.
+For Master System light-gun games, turn on **Options > Input > Enable Light Phaser**. Aim with the mouse and left-click to fire.
 
 ## Save and resume
 
@@ -46,7 +46,7 @@ Remember to press **F5** before you quit.
 | Fast-forward | Hold Tab or R2 |
 | Rewind | Hold Caps Lock or L2 |
 
-Fast-forward is on by default. Enable rewind in **Hacks**.
+Fast-forward is on by default. Enable rewind in **Options > Hacks**.
 
 ## More help
 
