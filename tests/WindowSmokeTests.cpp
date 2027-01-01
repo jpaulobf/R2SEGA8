@@ -9,7 +9,7 @@
 #include <cmath>
 #include <fstream>
 #include <imgui.h>
-#include <imgui_internal.h>
+#include "OptionsMenu.h"
 #include <iostream>
 #include <stdexcept>
 #include <utility>
@@ -125,13 +125,8 @@ namespace
         window.render();
         checkScale(native, 5);
 
-        const auto *main = ImGui::FindWindowByName("R2SEGA8");
-        const auto menuBar = ImHashStr("##MenuBar", 0, main->ID);
-        ImGui::ActivateItemByID(ImHashStr("Display", 0, menuBar));
-        window.render();
-        const auto *menu = ImGui::FindWindowByName("###Menu_00");
-        if (!menu || !menu->Active)
-            throw std::runtime_error("Display menu did not open");
+        auto *menu = R2SEGA8::Tests::openOption("Display", [&]
+                                                { window.render(); });
         ImGui::ActivateItemByID(ImHashStr("2X", 0, menu->ID));
         window.render();
         window.processEvents();
@@ -182,13 +177,8 @@ namespace
     // Aciona uma opção dos menus reais, mantendo o teste independente das coordenadas do desktop.
     void menuOption(R2SEGA8::Window::Window &window, const char *menuName, const char *option)
     {
-        const auto *main = ImGui::FindWindowByName("R2SEGA8");
-        const auto menuBar = ImHashStr("##MenuBar", 0, main->ID);
-        ImGui::ActivateItemByID(ImHashStr(menuName, 0, menuBar));
-        window.render();
-        const auto *menu = ImGui::FindWindowByName("###Menu_00");
-        if (!menu || !menu->Active)
-            throw std::runtime_error(std::string(menuName) + " menu did not open");
+        auto *menu = R2SEGA8::Tests::openOption(menuName, [&]
+                                                { window.render(); });
         ImGui::ActivateItemByID(ImHashStr(option, 0, menu->ID));
         window.render();
         window.render();
@@ -196,16 +186,11 @@ namespace
 
     void submenuOption(R2SEGA8::Window::Window &window, const char *menuName, const char *submenuName, const char *option)
     {
-        const auto *main = ImGui::FindWindowByName("R2SEGA8");
-        const auto menuBar = ImHashStr("##MenuBar", 0, main->ID);
-        ImGui::ActivateItemByID(ImHashStr(menuName, 0, menuBar));
-        window.render();
-        const auto *menu = ImGui::FindWindowByName("###Menu_00");
-        if (!menu || !menu->Active)
-            throw std::runtime_error(std::string(menuName) + " menu did not open");
+        auto *menu = R2SEGA8::Tests::openOption(menuName, [&]
+                                                { window.render(); });
         ImGui::ActivateItemByID(ImHashStr(submenuName, 0, menu->ID));
         window.render();
-        const auto *submenu = ImGui::FindWindowByName("###Menu_01");
+        const auto *submenu = ImGui::FindWindowByName("###Menu_02");
         if (!submenu || !submenu->Active)
             throw std::runtime_error(std::string(submenuName) + " menu did not open");
         ImGui::ActivateItemByID(ImHashStr(option, 0, submenu->ID));
@@ -495,10 +480,12 @@ namespace
         close();
         check(!pause.paused(), "Closing a menu must resume a session without manual pause");
         press();
-        open("Display");
+        open("Options");
         close();
         check(pause.paused(), "Closing a menu must preserve an existing manual pause");
-        open("Hacks");
+        R2SEGA8::Tests::openOption("Hacks", [&]
+                                   { window.render(); });
+        check(menuPaused, "Options submenu must retain the menu pause");
         press();
         check(pause.paused(), "Removing manual pause while a menu is open must keep the menu pause");
         close();
@@ -597,6 +584,11 @@ int main()
             double emulatedFPS = 0;
             callbacks.fps = [&]()
             { return emulatedFPS; };
+            R2SEGA8::Common::AudioSettings audioSettings;
+            callbacks.audioSettings = [&]
+            { return audioSettings; };
+            callbacks.setAudioSettings = [&](const auto &settings)
+            { audioSettings = settings; };
             R2SEGA8::Common::ExecutionSettings executionSettings;
             unsigned executionChanges = 0;
             callbacks.executionSettings = [&]()
@@ -811,33 +803,35 @@ int main()
             window.render();
             if (std::string(SDL_GetWindowTitle(nativeWindow)) != titlePrefix + " | FPS : 245.75 | 01.sg")
                 throw std::runtime_error("Updated emulated FPS must replace the title value without duplicating the filename");
+            for (const char *name : {"Audio", "Input"})
+            {
+                R2SEGA8::Tests::openOption(name, [&]
+                                           { window.render(); });
+                ImGui::ClosePopupToLevel(0, true);
+                window.render();
+            }
             executionOptions(window, nativeWindow, executionSettings, executionChanges);
             for (const auto system : {R2SEGA8::Common::SystemType::SG1000, R2SEGA8::Common::SystemType::GameGear})
             {
                 loadedType = system;
-                const auto *main = ImGui::FindWindowByName("R2SEGA8");
-                const auto menuBar = ImHashStr("##MenuBar", 0, main->ID);
-                ImGui::ActivateItemByID(ImHashStr("Display", 0, menuBar));
-                window.render();
-                const auto *menu = ImGui::FindWindowByName("###Menu_00");
-                if (!menu || !menu->Active)
-                    throw std::runtime_error("Display menu did not open");
+                auto *menu = R2SEGA8::Tests::openOption("System", [&]
+                                                        { window.render(); });
                 ImGui::ActivateItemByID(ImHashStr("Console Region", 0, menu->ID));
                 window.render();
-                const auto *submenu = ImGui::FindWindowByName("###Menu_01");
+                const auto *submenu = ImGui::FindWindowByName("###Menu_02");
                 if (submenu && submenu->Active)
                     throw std::runtime_error("Console profile must be disabled for unsupported systems");
                 ImGui::ClosePopupsOverWindow(nullptr, false);
                 window.render();
             }
             loadedType = R2SEGA8::Common::SystemType::MasterSystem;
-            submenuOption(window, "Display", "Console Region", "PAL");
+            submenuOption(window, "System", "Console Region", "PAL");
             if (executionSettings.consoleProfile != R2SEGA8::Common::ConsoleProfile::PAL)
                 throw std::runtime_error("Console profile menu must select PAL");
-            submenuOption(window, "Display", "Console Region", "NTSC");
+            submenuOption(window, "System", "Console Region", "NTSC");
             if (executionSettings.consoleProfile != R2SEGA8::Common::ConsoleProfile::NTSC)
                 throw std::runtime_error("Console profile menu must select NTSC");
-            submenuOption(window, "Display", "Console Region", "Auto");
+            submenuOption(window, "System", "Console Region", "Auto");
             if (executionSettings.consoleProfile != R2SEGA8::Common::ConsoleProfile::Auto)
                 throw std::runtime_error("Console profile menu must select Auto");
             loadedType = R2SEGA8::Common::SystemType::SG1000;

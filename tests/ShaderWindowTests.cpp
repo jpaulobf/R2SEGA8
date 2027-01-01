@@ -1,7 +1,7 @@
 #include "Window/Window.h"
 #include <SDL3/SDL.h>
 #include <imgui.h>
-#include <imgui_internal.h>
+#include "OptionsMenu.h"
 #include <algorithm>
 #include <cstdint>
 #include <iostream>
@@ -50,16 +50,12 @@ int main()
         require(native != nullptr, "Window is missing");
         const auto select = [&](const char *label)
         {
-            auto *main = ImGui::FindWindowByName("R2SEGA8");
-            ImGui::ActivateItemByID(ImHashStr("Display", 0, ImHashStr("##MenuBar", 0, main->ID)));
-            frame();
-            frame();
-            auto *menu = ImGui::FindWindowByName("###Menu_00");
-            require(menu && menu->Active, "Display menu did not open");
+            auto *menu = R2SEGA8::Tests::openOption("Display", [&]
+                                                    { frame(); frame(); });
             ImGui::ActivateItemByID(menu->GetID("Shaders"));
             frame();
             frame();
-            auto *submenu = ImGui::FindWindowByName("###Menu_01");
+            auto *submenu = ImGui::FindWindowByName("###Menu_02");
             require(submenu && submenu->Active, "Shaders menu did not open");
             ImGui::ActivateItemByID(submenu->GetID(label));
             frame();

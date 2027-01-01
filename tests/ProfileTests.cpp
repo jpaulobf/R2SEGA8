@@ -4,7 +4,7 @@
 #include "Window/Window.h"
 #include <chrono>
 #include <fstream>
-#include <imgui_internal.h>
+#include "OptionsMenu.h"
 #include <iostream>
 #include <stdexcept>
 
@@ -147,15 +147,11 @@ namespace
     {
         const auto present = [&](auto start)
         { window.render(start); };
-        const auto *main = ImGui::FindWindowByName("R2SEGA8");
-        const auto bar = ImHashStr("##MenuBar", 0, main->ID);
-        ImGui::ActivateItemByID(ImHashStr("Display", 0, bar));
-        check(!worker.duringPresentation(advance, present), "Menu did not suspend the worker");
-        const auto *menu = ImGui::FindWindowByName("###Menu_00");
-        check(menu && menu->Active, "Display menu unavailable");
+        auto *menu = R2SEGA8::Tests::openOption("Display", [&]
+                                                { check(!worker.duringPresentation(advance, present), "Menu did not suspend the worker"); });
         ImGui::ActivateItemByID(ImHashStr("Render", 0, menu->ID));
         window.render();
-        const auto *sub = ImGui::FindWindowByName("###Menu_01");
+        const auto *sub = ImGui::FindWindowByName("###Menu_02");
         check(sub && sub->Active, "Render submenu unavailable");
         ImGui::ActivateItemByID(ImHashStr(label, 0, sub->ID));
         window.render();
@@ -231,12 +227,8 @@ namespace
         const auto toggle = [&]
         {
             const auto before = board->saveState();
-            const auto *main = ImGui::FindWindowByName("R2SEGA8");
-            const auto bar = ImHashStr("##MenuBar", 0, main->ID);
-            ImGui::ActivateItemByID(ImHashStr("Display", 0, bar));
-            window.render();
-            const auto *menu = ImGui::FindWindowByName("###Menu_00");
-            check(menu && menu->Active, "Display menu unavailable");
+            auto *menu = R2SEGA8::Tests::openOption("Display", [&]
+                                                    { window.render(); });
             ImGui::ActivateItemByID(ImHashStr("Render with GPU", 0, menu->ID));
             window.render();
             refresh();
@@ -244,14 +236,11 @@ namespace
         };
         const auto checkRenderMenu = [&](bool enabled)
         {
-            const auto *main = ImGui::FindWindowByName("R2SEGA8");
-            ImGui::ActivateItemByID(ImHashStr("Display", 0, ImHashStr("##MenuBar", 0, main->ID)));
-            window.render();
-            const auto *menu = ImGui::FindWindowByName("###Menu_00");
-            check(menu && menu->Active, "Display menu unavailable");
+            auto *menu = R2SEGA8::Tests::openOption("Display", [&]
+                                                    { window.render(); });
             ImGui::ActivateItemByID(ImHashStr("Render", 0, menu->ID));
             window.render();
-            const auto *render = ImGui::FindWindowByName("###Menu_01");
+            const auto *render = ImGui::FindWindowByName("###Menu_02");
             check(bool(render && render->Active) == enabled, "Render must open only outside GPU mode");
             ImGui::ClosePopupToLevel(0, true);
             window.render();
@@ -286,14 +275,10 @@ namespace
             {
                 for (auto *label : {"Gauss Scanlines", "HQ2", "CRT", "CRT 3D", "ScaleFX", "None"})
                 {
-                    auto *main = ImGui::FindWindowByName("R2SEGA8");
-                    ImGui::ActivateItemByID(ImHashStr("Display", 0, ImHashStr("##MenuBar", 0, main->ID)));
-                    refresh();
-                    auto *menu = ImGui::FindWindowByName("###Menu_00");
-                    check(menu && menu->Active, "Display menu unavailable");
+                    auto *menu = R2SEGA8::Tests::openOption("Display", refresh);
                     ImGui::ActivateItemByID(menu->GetID("Shaders"));
                     refresh();
-                    auto *submenu = ImGui::FindWindowByName("###Menu_01");
+                    auto *submenu = ImGui::FindWindowByName("###Menu_02");
                     check(submenu && submenu->Active, "Shaders submenu unavailable");
                     ImGui::ActivateItemByID(submenu->GetID(label));
                     refresh();
