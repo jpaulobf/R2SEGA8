@@ -1,6 +1,6 @@
 # Shaders experimentais
 
-O menu Display > Shaders oferece Gauss Scanlines, HQ2, CRT (Hyllian), CRT 3D (Lottes) e ScaleFX, além de None. Os presets usam arquivos da coleção [common-shaders do Libretro](https://github.com/libretro/common-shaders), com as adaptações já usadas no R2NESV2 e no R2BOY; as informações de autoria e licença permanecem nos arquivos de origem.
+O menu Options > Display > Shaders oferece Gauss Scanlines, HQ2, CRT (Hyllian), CRT 3D (Lottes) e ScaleFX, além de None. Os presets usam arquivos da coleção [common-shaders do Libretro](https://github.com/libretro/common-shaders), com as adaptações já usadas no R2NESV2 e no R2BOY; as informações de autoria e licença permanecem nos arquivos de origem.
 
 No Windows, **Render with GPU** usa SDL GPU e Direct3D 12. Quando há um quadro do VDP na GPU, cada passe recebe uma textura do mesmo dispositivo. O resultado final segue direto para a apresentação. O [guia de migração](VDPGPU.md) detalha formatos, testes e diferenças observadas.
 

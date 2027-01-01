@@ -97,8 +97,8 @@ If a save has an unexpected size, loading stops to protect the file.
 
 ## Display
 
-Starts at **3X**. Choose **1X–5X** in **Display**, or press **Ctrl+1–5**.
-**Display > Integer Scaling** is off by default. Enable it to keep each game pixel
+Starts at **3X**. Choose **1X–5X** in **Options > Display**, or press **Ctrl+1–5**.
+**Options > Display > Integer Scaling** is off by default. Enable it to keep each game pixel
 the same size when the window is maximized or in aspect-ratio fullscreen.
 Turn it off to fill more of the available area with fractional scaling.
 **Fullscreen Stretched** always fills the screen.
@@ -107,23 +107,23 @@ Maximizing is allowed. Manual resizing is blocked.
 Master System and Game Gear games in Mode 4 support two optional effects.
 Both start off and can be saved together or separately in either profile.
 
-- **Display > Smooth Dithering** averages alternating background colors in
+- **Options > Display > Smooth Dithering** averages alternating background colors in
   checkerboards made of single pixels or horizontal pairs.
-- **Display > Enable Transparency** blends a checkerboard sprite with the
+- **Options > Display > Enable Transparency** blends a checkerboard sprite with the
   background behind it, or a priority tile with a sprite underneath.
 
 Try each effect separately before combining them. Some intentional textures
 also form checkerboards. Changing these filters clears the rewind history.
 
-**Display > Render** switches between Software, DirectX 11, OpenGL and Vulkan
+**Options > Display > Render** switches between Software, DirectX 11, OpenGL and Vulkan
 without restarting the game. Available choices depend on SDL and your hardware.
 Manual selections are saved in `resources/renderer.ini`. Emulator and game
 profiles can override the renderer for the session. If a driver fails to start,
 R2SEGA8 falls back to Software.
 
-**Display > Render with GPU** is off by default. On Windows with Direct3D 12,
+**Options > Display > Render with GPU** is off by default. On Windows with Direct3D 12,
 it enables GPU video composition for SG-1000, Master System and Game Gear.
-**Display > Render** is disabled while GPU composition is active. Turning
+**Options > Display > Render** is disabled while GPU composition is active. Turning
 GPU composition off restores the previous renderer and re-enables the menu.
 Scanlines and left cropping work on the GPU for all three systems. Master System
 and Game Gear also support Smooth Dithering and Enable Transparency in Mode 4.
@@ -131,12 +131,12 @@ All five built-in [shader presets](SHADERS.md) run directly on the GPU
 without transferring the image back to the CPU. Emulator and game profiles
 store this option. Only version 4 profiles are loaded. Save states are unaffected.
 
-**Display > Console Region** selects Auto, NTSC or PAL for Master System. Auto
+**Options > System > Console Region** selects Auto, NTSC or PAL for Master System. Auto
 uses PAL for ROM filenames tagged Europe or Australia and NTSC otherwise.
 Changing the profile restarts the loaded Master System game. PAL runs at about
-49.70 Hz. **Display > VSync** is enabled by default and synchronizes presentation
+49.70 Hz. **Options > Display > VSync** is enabled by default and synchronizes presentation
 with the monitor. Emulation runs at the console's native rate in either mode.
-Hold **Tab** for silent fast-forward. **Hacks > Enable Fast-Forward** starts enabled.
+Hold **Tab** for silent fast-forward. **Options > Hacks > Enable Fast-Forward** starts enabled.
 The title shows emulated FPS before the ROM filename.
 
 ## Controls
@@ -148,7 +148,7 @@ SDL-compatible gamepads are detected automatically, including connection and
 removal while running. Two players are supported. See the [input guide](Input.md)
 for gamepad positions and keyboard mappings.
 
-For Master System light-gun games, choose **Input > Enable Light Phaser**.
+For Master System light-gun games, choose **Options > Input > Enable Light Phaser**.
 Aim with the mouse and press the left mouse button to fire. The Light Phaser
 occupies controller port 1 while enabled.
 

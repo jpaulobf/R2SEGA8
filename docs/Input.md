@@ -7,11 +7,11 @@ Start, sem SDL. `ButtonMask` usa bits ativos em 1 e `InputState` contém os dois
 jogadores. A/B representam os botões 1/2 neste perfil do SG-1000.
 
 `Systems::Input` adapta teclado e SDL Gamepad por `std::map`. O menu
-Input > Player Controller escolhe Keyboard ou Joystick para cada jogador;
+Options > Input > Player Controller escolhe Keyboard ou Joystick para cada jogador;
 os dois começam com Keyboard e a escolha vale durante a sessão. `mapKey(tecla, botão, jogador)` permite reatribuir teclas;
 `mapGamepad(posição, botão)` configura as posições físicas dos dois gamepads.
 Uma nova associação de teclado também remove a pressão memorizada da tecla.
-O menu Input > Configure Keyboard permite editar os dois controles; Save persiste as teclas em `resources/keyboard.ini`.
+O menu Options > Input > Configure Keyboard permite editar os dois controles; Save persiste as teclas em `resources/keyboard.ini`.
 
 Window encaminha eventos SDL e a disponibilidade de entrada pelos callbacks
 `inputEvent` e `inputAvailability`. Ela continua sem conhecer Core, Board ou
@@ -39,12 +39,12 @@ do gamepad aciona o botão Start, e Select não tem função. Apenas o controle 
 P1 é conectado; a comunicação pelo conector externo ainda não é emulada.
 
 TAB mantido solicita avanço rápido à Engine, quando permitido em
-`Hacks > Enable Fast-Forward` (ativado por padrão). Não pertence ao enum
+`Options > Hacks > Enable Fast-Forward` (ativado por padrão). Não pertence ao enum
 de botões do console. Soltura, captura, perda de foco e minimização liberam
 o estado memorizado; o áudio fica silenciado durante o avanço rápido.
 Veja [Display.md](Display.md) para os três modos de execução.
 
-CAPSLOCK ou L2 mantido solicita rewind, quando habilitado em `Hacks > Enable
+CAPSLOCK ou L2 mantido solicita rewind, quando habilitado em `Options > Hacks > Enable
 Rewind`. A opção começa desabilitada; `Rewind Level` escolhe Light (um estado
 a cada 10 quadros), Normal (a cada 5, padrão) ou Precise (a cada 2 quadros).
 O histórico cobre até 10 segundos emulados e o áudio fica em silêncio durante

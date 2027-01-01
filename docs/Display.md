@@ -1,13 +1,14 @@
 # Apresentação da janela
 
-A janela principal apresenta o vídeo e os menus File, Display, Audio, Input, Hacks, Profiles, Debug e About.
+A janela principal apresenta o vídeo e os menus File, Options, Profiles, Debug e About.
+O menu Options reúne System, Display, Audio, Input e Hacks.
 Cartridge ROM e System RAM não são consultados nem desenhados nessa tela.
 O callback `memory`, os tipos neutros de consulta e o desenho hexadecimal
 foram preservados em `Window::MemoryInspector` para futuras janelas de Debug.
 
 ## Perfil do console
 
-`Display > Console Region` seleciona Auto, NTSC ou PAL para o Master System.
+`Options > System > Console Region` seleciona Auto, NTSC ou PAL para o Master System.
 Auto usa PAL para nomes de ROM iniciados por `(Europe` ou `(Australia` na
 indicação regional e NTSC nos demais casos. Trocar o perfil com um jogo de
 Master System carregado reinicia a máquina. O menu fica desabilitado com
@@ -15,8 +16,8 @@ SG-1000 ou Game Gear carregado. Sem ROM, o menu permite escolher a preferência.
 
 ## Filtros de Mode 4
 
-No Master System e no Game Gear, **Display > Smooth Dithering** suaviza
-xadrezes de duas cores no fundo. **Display > Enable Transparency** mistura
+No Master System e no Game Gear, **Options > Display > Smooth Dithering** suaviza
+xadrezes de duas cores no fundo. **Options > Display > Enable Transparency** mistura
 a cor de uma malha com a camada atrás dela em proporções iguais. O VDP
 captura a cor do fundo e do sprite antes de resolver a prioridade. Assim,
 cada pixel da malha pode revelar uma cor diferente. Em tiles prioritários
@@ -40,7 +41,7 @@ histórico para evitar a reprodução de quadros com a configuração anterior.
 
 ## Renderizador
 
-Em **Display > Render**, logo abaixo de **VSync**, escolha Software, DirectX
+Em **Options > Display > Render**, logo abaixo de **VSync**, escolha Software, DirectX
 11, OpenGL ou Vulkan. A SDL informa quais drivers estão disponíveis. Se um
 driver falhar ao iniciar, o emulador usa Software e registra o erro no console.
 A troca mantém a ROM em execução, recria a janela nativa e as texturas e
@@ -48,7 +49,7 @@ reaplica o VSync. A nova janela evita que o formato de pixel do OpenGL
 interfira na criação da superfície do Vulkan ou na apresentação em Software.
 Uma falha de inicialização permite tentar o mesmo driver de novo pelo menu.
 
-**Display > Render with GPU** começa desmarcado. No Windows com Direct3D 12,
+**Options > Display > Render with GPU** começa desmarcado. No Windows com Direct3D 12,
 a opção ativa a composição do VDP na GPU para SG-1000, Master System e Game Gear.
 Desmarcar restaura o renderizador anterior. Escolher outro driver em **Render**
 também desativa a composição na GPU. A troca preserva o jogo em andamento.
@@ -77,8 +78,8 @@ padrão usa o driver de vídeo virtual da SDL.
 
 ## VSync e avanço rápido
 
-`Display > VSync` fica abaixo da seleção de perfil.
-Começa ativada. `Hacks > Enable Fast-Forward` começa ativada e permite
+`Options > Display > VSync` é a primeira opção do submenu Display.
+Começa ativada. `Options > Hacks > Enable Fast-Forward` começa ativada e permite
 acelerar enquanto TAB estiver pressionado. As preferências pertencem à sessão
 da Engine e são consultadas/alteradas pela Window somente por callbacks.
 
