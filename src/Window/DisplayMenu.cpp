@@ -12,20 +12,6 @@ namespace R2SEGA8::Window
         {
             const bool configurable = context.callbacks.executionSettings && context.callbacks.setExecutionSettings;
             auto settings = configurable ? context.callbacks.executionSettings() : Common::ExecutionSettings{};
-            if (ImGui::BeginMenu("Console Region", configurable &&
-                                                       (!context.callbacks.consoleProfileAvailable || context.callbacks.consoleProfileAvailable())))
-            {
-                for (const auto &option : {std::pair<const char *, Common::ConsoleProfile>{"Auto", Common::ConsoleProfile::Auto},
-                                           {"NTSC", Common::ConsoleProfile::NTSC},
-                                           {"PAL", Common::ConsoleProfile::PAL}})
-                    if (ImGui::MenuItem(option.first, nullptr, settings.consoleProfile == option.second))
-                    {
-                        settings.consoleProfile = option.second;
-                        context.callbacks.setExecutionSettings(settings);
-                    }
-                ImGui::EndMenu();
-            }
-            ImGui::Separator();
             if (ImGui::MenuItem("VSync", nullptr, &settings.vsync, configurable))
                 context.callbacks.setExecutionSettings(settings);
             if (ImGui::BeginMenu("Render", !context.render.renderWithGPU))

@@ -39,6 +39,28 @@ namespace R2SEGA8::Window
 {
     static constexpr char emuName[] = "R2SEGA8 v." R2_APP_VERSION;
 
+    static void drawSystemMenu(const Callbacks &callbacks)
+    {
+        if (!ImGui::BeginMenu("System"))
+            return;
+        const bool available = callbacks.executionSettings && callbacks.setExecutionSettings &&
+                               (!callbacks.consoleProfileAvailable || callbacks.consoleProfileAvailable());
+        if (ImGui::BeginMenu("Console Region", available))
+        {
+            auto settings = callbacks.executionSettings();
+            for (const auto &option : {std::pair<const char *, Common::ConsoleProfile>{"Auto", Common::ConsoleProfile::Auto},
+                                       {"NTSC", Common::ConsoleProfile::NTSC},
+                                       {"PAL", Common::ConsoleProfile::PAL}})
+                if (ImGui::MenuItem(option.first, nullptr, settings.consoleProfile == option.second))
+                {
+                    settings.consoleProfile = option.second;
+                    callbacks.setExecutionSettings(settings);
+                }
+            ImGui::EndMenu();
+        }
+        ImGui::EndMenu();
+    }
+
     // Mantém o estado da interface e a posse dos recursos SDL3 e ImGui.
     struct Window::Impl
     {
@@ -903,121 +925,129 @@ namespace R2SEGA8::Window
                     ImGui::EndMenu();
                 }
 
-                // Menu Display
-                drawDisplayMenu({state.callbacks, state.fullscreenController, state.window, state.displayScale,
-                                 state.pendingDisplayScale, state.pendingFullscreen, state.shader, state.backend});
-
-                if (ImGui::BeginMenu("Audio", state.callbacks.audioSettings && state.callbacks.setAudioSettings))
+                if (ImGui::BeginMenu("Options"))
                 {
-                    auto settings = state.callbacks.audioSettings();
-                    const char *labels[] = {"Master Sound", "Tone 1", "Tone 2", "Tone 3", "Noise"};
-                    bool changed = false;
-                    // Mantém o menu aberto para ajustar vários canais, como no mixer do R2BOY.
-                    ImGui::PushItemFlag(ImGuiItemFlags_AutoClosePopups, false);
-                    for (unsigned index = 0; index < 5; ++index)
-                    {
-                        if (index)
-                            ImGui::Separator();
-                        ImGui::PushID(static_cast<int>(index));
-                        auto &control = index ? settings.channels[index - 1] : settings.master;
-                        changed |= ImGui::MenuItem(labels[index], nullptr, &control.enabled);
-                        ImGui::SetNextItemWidth(160.0f);
-                        changed |= ImGui::SliderInt("Volume", &control.volume, 0, 100, "%d%%", ImGuiSliderFlags_AlwaysClamp);
-                        ImGui::PopID();
-                    }
-                    ImGui::PopItemFlag();
-                    if (changed)
-                        state.callbacks.setAudioSettings(settings);
-                    ImGui::EndMenu();
-                }
-                if (ImGui::BeginMenu("Input", state.callbacks.executionSettings && state.callbacks.setExecutionSettings))
-                {
-                    auto settings = state.callbacks.executionSettings();
-                    if (ImGui::MenuItem("Enable Light Phaser", nullptr, &settings.lightPhaserEnabled))
-                        state.callbacks.setExecutionSettings(settings);
+                    drawSystemMenu(state.callbacks);
                     ImGui::Separator();
-                    if (ImGui::BeginMenu("Player Controller", state.callbacks.playerUsesJoystick && state.callbacks.setPlayerJoystick))
+                    drawDisplayMenu({state.callbacks, state.fullscreenController, state.window, state.displayScale,
+                                     state.pendingDisplayScale, state.pendingFullscreen, state.shader, state.backend});
+
+                    ImGui::Separator();
+                    if (ImGui::BeginMenu("Audio", state.callbacks.audioSettings && state.callbacks.setAudioSettings))
                     {
-                        for (unsigned player = 0; player < 2; ++player)
+                        auto settings = state.callbacks.audioSettings();
+                        const char *labels[] = {"Master Sound", "Tone 1", "Tone 2", "Tone 3", "Noise"};
+                        bool changed = false;
+                        // Mantém o menu aberto para ajustar vários canais, como no mixer do R2BOY.
+                        ImGui::PushItemFlag(ImGuiItemFlags_AutoClosePopups, false);
+                        for (unsigned index = 0; index < 5; ++index)
                         {
-                            if (ImGui::BeginMenu(player == 0 ? "Player 1" : "Player 2"))
+                            if (index)
+                                ImGui::Separator();
+                            ImGui::PushID(static_cast<int>(index));
+                            auto &control = index ? settings.channels[index - 1] : settings.master;
+                            changed |= ImGui::MenuItem(labels[index], nullptr, &control.enabled);
+                            ImGui::SetNextItemWidth(160.0f);
+                            changed |= ImGui::SliderInt("Volume", &control.volume, 0, 100, "%d%%", ImGuiSliderFlags_AlwaysClamp);
+                            ImGui::PopID();
+                        }
+                        ImGui::PopItemFlag();
+                        if (changed)
+                            state.callbacks.setAudioSettings(settings);
+                        ImGui::EndMenu();
+                    }
+                    ImGui::Separator();
+                    if (ImGui::BeginMenu("Input", state.callbacks.executionSettings && state.callbacks.setExecutionSettings))
+                    {
+                        auto settings = state.callbacks.executionSettings();
+                        if (ImGui::MenuItem("Enable Light Phaser", nullptr, &settings.lightPhaserEnabled))
+                            state.callbacks.setExecutionSettings(settings);
+                        ImGui::Separator();
+                        if (ImGui::BeginMenu("Player Controller", state.callbacks.playerUsesJoystick && state.callbacks.setPlayerJoystick))
+                        {
+                            for (unsigned player = 0; player < 2; ++player)
                             {
-                                const bool joystick = state.callbacks.playerUsesJoystick(player);
-                                if (ImGui::MenuItem("Keyboard", nullptr, !joystick))
-                                    state.callbacks.setPlayerJoystick(player, false);
-                                if (ImGui::MenuItem("Joystick", nullptr, joystick))
-                                    state.callbacks.setPlayerJoystick(player, true);
-                                ImGui::EndMenu();
+                                if (ImGui::BeginMenu(player == 0 ? "Player 1" : "Player 2"))
+                                {
+                                    const bool joystick = state.callbacks.playerUsesJoystick(player);
+                                    if (ImGui::MenuItem("Keyboard", nullptr, !joystick))
+                                        state.callbacks.setPlayerJoystick(player, false);
+                                    if (ImGui::MenuItem("Joystick", nullptr, joystick))
+                                        state.callbacks.setPlayerJoystick(player, true);
+                                    ImGui::EndMenu();
+                                }
                             }
+                            ImGui::EndMenu();
+                        }
+                        ImGui::Separator();
+                        if (ImGui::MenuItem("Invert buttons: 1 and 2", nullptr, &settings.invert12Enabled))
+                        {
+                            settings.invertT1112Enabled = false;
+                            settings.invertT1T221Enabled = false;
+                            state.callbacks.setExecutionSettings(settings);
+                        }
+
+                        if (ImGui::MenuItem("Use Y/B Buttons for 1/2 (SNES Style)", nullptr, &settings.invertT1112Enabled))
+                        {
+                            settings.invert12Enabled = false;
+                            settings.invertT1T221Enabled = false;
+                            state.callbacks.setExecutionSettings(settings);
+                        }
+
+                        if (ImGui::MenuItem("Use B/Y Buttons for 1/2 (SNES Style Inverted)", nullptr, &settings.invertT1T221Enabled))
+                        {
+                            settings.invert12Enabled = false;
+                            settings.invertT1112Enabled = false;
+                            state.callbacks.setExecutionSettings(settings);
+                        }
+                        ImGui::Separator();
+                        if (ImGui::MenuItem("Configure Keyboard..."))
+                        {
+                            std::array<int, 10> order{0, 1, 2, 3, 4, 5, 6, 7, 8, 9};
+                            if (settings.invertT1112Enabled)
+                                order = {0, 1, 2, 3, 6, 4, 7, 5, 8, 9};
+                            else if (settings.invertT1T221Enabled)
+                                order = {0, 1, 2, 3, 4, 6, 5, 7, 8, 9};
+                            else if (settings.invert12Enabled)
+                                order = {0, 1, 2, 3, 5, 4, 6, 7, 8, 9};
+                            state.keyboardDialog.open(order);
                         }
                         ImGui::EndMenu();
                     }
                     ImGui::Separator();
-                    if (ImGui::MenuItem("Invert buttons: 1 and 2", nullptr, &settings.invert12Enabled))
+                    if (ImGui::BeginMenu("Hacks", state.callbacks.executionSettings && state.callbacks.setExecutionSettings))
                     {
-                        settings.invertT1112Enabled = false;
-                        settings.invertT1T221Enabled = false;
-                        state.callbacks.setExecutionSettings(settings);
-                    }
-
-                    if (ImGui::MenuItem("Use Y/B Buttons for 1/2 (SNES Style)", nullptr, &settings.invertT1112Enabled))
-                    {
-                        settings.invert12Enabled = false;
-                        settings.invertT1T221Enabled = false;
-                        state.callbacks.setExecutionSettings(settings);
-                    }
-
-                    if (ImGui::MenuItem("Use B/Y Buttons for 1/2 (SNES Style Inverted)", nullptr, &settings.invertT1T221Enabled))
-                    {
-                        settings.invert12Enabled = false;
-                        settings.invertT1112Enabled = false;
-                        state.callbacks.setExecutionSettings(settings);
-                    }
-                    ImGui::Separator();
-                    if (ImGui::MenuItem("Configure Keyboard..."))
-                    {
-                        std::array<int, 10> order{0, 1, 2, 3, 4, 5, 6, 7, 8, 9};
-                        if (settings.invertT1112Enabled)
-                            order = {0, 1, 2, 3, 6, 4, 7, 5, 8, 9};
-                        else if (settings.invertT1T221Enabled)
-                            order = {0, 1, 2, 3, 4, 6, 5, 7, 8, 9};
-                        else if (settings.invert12Enabled)
-                            order = {0, 1, 2, 3, 5, 4, 6, 7, 8, 9};
-                        state.keyboardDialog.open(order);
-                    }
-                    ImGui::EndMenu();
-                }
-                if (ImGui::BeginMenu("Hacks", state.callbacks.executionSettings && state.callbacks.setExecutionSettings))
-                {
-                    auto settings = state.callbacks.executionSettings();
-                    if (ImGui::MenuItem("Enable Fast-Forward", "Tab / R2 (hold)", &settings.fastForwardEnabled))
-                        state.callbacks.setExecutionSettings(settings);
-                    if (ImGui::MenuItem("Enable Rewind", "Caps Lock / L2 (hold)", &settings.rewindEnabled))
-                        state.callbacks.setExecutionSettings(settings);
-                    if (ImGui::BeginMenu("Rewind Level", settings.rewindEnabled))
-                    {
-                        using R2SEGA8::Common::RewindLevel;
-                        for (const auto &option : {std::pair{"Light", RewindLevel::Light},
-                                                   std::pair{"Normal", RewindLevel::Normal},
-                                                   std::pair{"Precise", RewindLevel::Precise}})
-                            if (ImGui::MenuItem(option.first, nullptr, settings.rewindLevel == option.second))
-                            {
-                                settings.rewindLevel = option.second;
-                                state.callbacks.setExecutionSettings(settings);
-                            }
+                        auto settings = state.callbacks.executionSettings();
+                        if (ImGui::MenuItem("Enable Fast-Forward", "Tab / R2 (hold)", &settings.fastForwardEnabled))
+                            state.callbacks.setExecutionSettings(settings);
+                        if (ImGui::MenuItem("Enable Rewind", "Caps Lock / L2 (hold)", &settings.rewindEnabled))
+                            state.callbacks.setExecutionSettings(settings);
+                        if (ImGui::BeginMenu("Rewind Level", settings.rewindEnabled))
+                        {
+                            using R2SEGA8::Common::RewindLevel;
+                            for (const auto &option : {std::pair{"Light", RewindLevel::Light},
+                                                       std::pair{"Normal", RewindLevel::Normal},
+                                                       std::pair{"Precise", RewindLevel::Precise}})
+                                if (ImGui::MenuItem(option.first, nullptr, settings.rewindLevel == option.second))
+                                {
+                                    settings.rewindLevel = option.second;
+                                    state.callbacks.setExecutionSettings(settings);
+                                }
+                            ImGui::EndMenu();
+                        }
+                        ImGui::Separator();
+                        if (ImGui::MenuItem("Enable Unlimited Sprites", nullptr, &settings.unlimitedSpritesEnabled))
+                            state.callbacks.setExecutionSettings(settings);
+                        ImGui::Separator();
+                        if (ImGui::MenuItem("Enable CPU Overclock", nullptr, &settings.cpuOverclockEnabled))
+                            state.callbacks.setExecutionSettings(settings);
+                        ImGui::BeginDisabled(!settings.cpuOverclockEnabled);
+                        ImGui::SetNextItemWidth(150.0f);
+                        if (ImGui::SliderFloat("CPU Multiplier", &settings.cpuMultiplier, 1.0f, 2.0f, "%.2fx", ImGuiSliderFlags_AlwaysClamp))
+                            state.callbacks.setExecutionSettings(settings);
+                        ImGui::EndDisabled();
                         ImGui::EndMenu();
                     }
-                    ImGui::Separator();
-                    if (ImGui::MenuItem("Enable Unlimited Sprites", nullptr, &settings.unlimitedSpritesEnabled))
-                        state.callbacks.setExecutionSettings(settings);
-                    ImGui::Separator();
-                    if (ImGui::MenuItem("Enable CPU Overclock", nullptr, &settings.cpuOverclockEnabled))
-                        state.callbacks.setExecutionSettings(settings);
-                    ImGui::BeginDisabled(!settings.cpuOverclockEnabled);
-                    ImGui::SetNextItemWidth(150.0f);
-                    if (ImGui::SliderFloat("CPU Multiplier", &settings.cpuMultiplier, 1.0f, 2.0f, "%.2fx", ImGuiSliderFlags_AlwaysClamp))
-                        state.callbacks.setExecutionSettings(settings);
-                    ImGui::EndDisabled();
                     ImGui::EndMenu();
                 }
 
